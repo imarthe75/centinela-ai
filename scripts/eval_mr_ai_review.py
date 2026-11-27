@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Repeatable 10-MR labelled benchmark for Centinela's AI MR logic reviewer (`auditors/mr_ai_review.py`).
+"""Repeatable labelled benchmark for Centinela's AI MR logic reviewer (`auditors/mr_ai_review.py`).
 
 Evaluates precision, recall, F1, latency, line relocation, adversarial refutation, and verified
-`git apply --check` suggestion accuracy across 10 multi-language MRs (6 buggy + 4 clean/tricky benign):
+`git apply --check` suggestion accuracy. Without arguments it runs the built-in synthetic corpus of 10 hand-written MRs (6 buggy +
+4 clean/tricky benign) — useful as a regression check, NOT a measure of precision on real MRs:
   - Java Spring Boot (String == bug, missing bounds check, clean validated controller)
   - Python FastAPI / webhooks (ZeroDivisionError, silenced exception, inverted condition, clean guarded handler)
   - TypeScript / Angular OIDC (null dereference, clean guarded auth guard)
@@ -10,8 +11,12 @@ Evaluates precision, recall, F1, latency, line relocation, adversarial refutatio
 
 Zero writes to production databases: each MR is materialized in an isolated temp git repository.
 
+Real MRs: build a corpus with `scripts/build_mr_eval_corpus.py` (read-only GitLab), have a person label it, then
+  python3 scripts/eval_mr_ai_review.py --corpus data/mr_eval_corpus/<file>.json
+Only labelled cases are evaluated; precision/recall are null when no case defines them.
+
 Usage:
-  python3 scripts/eval_mr_ai_review.py [--json]
+  python3 scripts/eval_mr_ai_review.py [--json] [--corpus <file>]
 """
 from __future__ import annotations
 
@@ -268,8 +273,27 @@ def _init_temp_repo(files: Dict[str, str]) -> Path:
     return repo
 
 
-def evaluate_live() -> Dict[str, Any]:
+def load_corpus(path: str) -> Dict[str, Any]:
+    """Corpus externo (p. ej. de `scripts/build_mr_eval_corpus.py`, MRs reales). Solo entran los casos que una persona etiquetó
+    (`expect_bug` true/false; con bug, además `expected_file` y `expected_lines`); los demás se cuentan como sin etiquetar."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    raw = data.get("cases") if isinstance(data, dict) else data
+    labeled, unlabeled = [], []
+    for c in raw or []:
+        ok = isinstance(c.get("expect_bug"), bool) and (not c["expect_bug"] or (c.get("expected_file") and c.get("expected_lines")))
+        if not ok:
+            unlabeled.append(c.get("id"))
+            continue
+        labeled.append(dict(c, added={k: set(v) for k, v in (c.get("added") or {}).items()},
+                            expected_lines=set(c.get("expected_lines") or [])))
+    source = data.get("source") if isinstance(data, dict) else None
+    return {"cases": labeled, "unlabeled": unlabeled, "source": source or str(path)}
+
+
+def evaluate_live(corpus: List[Dict[str, Any]] = None) -> Dict[str, Any]:
     import centinela
+
+    corpus = CORPUS if corpus is None else corpus
 
     tp = fp = fn = tn = 0
     total_verified_suggestions = 0
@@ -278,7 +302,7 @@ def evaluate_live() -> Dict[str, Any]:
     latencies: List[float] = []
     cases_out: List[Dict[str, Any]] = []
 
-    for case in CORPUS:
+    for case in corpus:
         repo = _init_temp_repo(case["files"])
         try:
             t0 = time.monotonic()
@@ -287,7 +311,7 @@ def evaluate_live() -> Dict[str, Any]:
                 added_by_file=case["added"],
                 repo_dir=str(repo),
                 deterministic=[],
-                ask=lambda p: centinela.call_ai_cascade(p, want_json=True),
+                ask=lambda p: _ask_review(centinela, p),
                 mr_title=case["title"],
             )
             dt = round(time.monotonic() - t0, 2)
@@ -341,14 +365,16 @@ def evaluate_live() -> Dict[str, Any]:
         finally:
             shutil.rmtree(repo, ignore_errors=True)
 
-    precision = round(tp / (tp + fp), 4) if (tp + fp) else 1.0
-    recall = round(tp / (tp + fn), 4) if (tp + fn) else 1.0
-    f1 = round((2 * precision * recall) / (precision + recall), 4) if (precision + recall) else 0.0
+    # Sin casos que lo definan, la métrica no existe: None, nunca un 100 % sin datos.
+    precision = round(tp / (tp + fp), 4) if (tp + fp) else None
+    recall = round(tp / (tp + fn), 4) if (tp + fn) else None
+    f1 = (round((2 * precision * recall) / (precision + recall), 4) if precision is not None and recall is not None
+          and (precision + recall) else None)
     lat_sorted = sorted(latencies)
     p95 = lat_sorted[min(len(lat_sorted) - 1, int(len(lat_sorted) * 0.95))] if lat_sorted else 0.0
 
     return {
-        "corpus_size": len(CORPUS),
+        "corpus_size": len(corpus),
         "tp": tp,
         "fp": fp,
         "fn": fn,
@@ -365,21 +391,40 @@ def evaluate_live() -> Dict[str, Any]:
     }
 
 
+
+def _ask_review(centinela_module, prompt):
+    """Cada llamada de la evaluación queda registrada como revisión de MR (costo por tarea en «Tokens IA»)."""
+    from core.ai_call_context import ai_call_context
+    with ai_call_context("mr_review"):
+        return centinela_module.call_ai_cascade(prompt, want_json=True)
+
 def main(argv: List[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Live multi-MR benchmark for Centinela AI MR logic review.")
     ap.add_argument("--json", action="store_true", help="Output JSON report.")
+    ap.add_argument("--corpus", default=None, help="Corpus externo etiquetado (MRs reales de scripts/build_mr_eval_corpus.py)")
     args = ap.parse_args(argv)
-    report = evaluate_live()
+    if args.corpus:
+        loaded = load_corpus(args.corpus)
+        if not loaded["cases"]:
+            print(f"Ningún caso etiquetado en {args.corpus} ({len(loaded['unlabeled'])} sin etiquetar): no hay nada que medir.")
+            return 1
+        report = evaluate_live(loaded["cases"])
+        report.update(source=loaded["source"], unlabeled=loaded["unlabeled"])
+    else:
+        report = evaluate_live()
+        report["source"] = "corpus sintético incluido (10 MRs escritos a mano; no mide la precisión en MRs reales)"
+    pct = lambda v: "n/d" if v is None else f"{v:.2%}"  # noqa: E731
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:
         print(
             f"Centinela MR AI Review Live Benchmark ({report['corpus_size']} MRs) — "
             f"TP={report['tp']} FP={report['fp']} FN={report['fn']} TN={report['tn']} | "
-            f"Precision={report['precision']:.2%} Recall={report['recall']:.2%} F1={report['f1']:.2%} | "
+            f"Precision={pct(report['precision'])} Recall={pct(report['recall'])} F1={pct(report['f1'])} | "
             f"avg={report['avg_latency_s']}s p95={report['p95_latency_s']}s | "
             f"verified_suggestions={report['total_verified_suggestions']} refuted={report['total_refuted']}"
         )
+        print(f"  fuente: {report['source']}" + (f"; sin etiquetar: {len(report['unlabeled'])}" if report.get("unlabeled") else ""))
         for c in report["cases"]:
             print(
                 f"  - {c['id']}: {c['outcome']} (status={c['status']}, {c['latency_s']}s, "
