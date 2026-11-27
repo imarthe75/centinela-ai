@@ -6,7 +6,7 @@ backend-tests:
   stage: test
   image: python:3.10-slim
   services:
-    - name: postgres:18
+    - name: postgres:19
       alias: testdb
   variables:
     POSTGRES_DB: centinela_test

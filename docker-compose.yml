@@ -157,7 +157,7 @@ services:
   # nothing is published to the host. The schema is the production schema (database/test_schema.sql, structure only).
   centinela-test-db:
     profiles: ["test"]
-    image: postgres:18
+    image: postgres:19
     container_name: centinela-test-db
     environment:
       POSTGRES_DB: centinela_test
