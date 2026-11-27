@@ -1,8 +1,55 @@
 services:
+  centinela-db:
+    image: pgvector/pgvector:pg19
+    container_name: centinela-db
+    restart: always
+    networks:
+    - aura-network
+    environment:
+    - POSTGRES_USER=${DB_USER:-centinela_user}
+    - POSTGRES_PASSWORD=${DB_PASSWORD:?DB_PASSWORD must be set in .env}
+    - POSTGRES_DB=${DB_NAME:-centinela_db}
+    volumes:
+    - ./data/postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+
+  centinela-valkey:
+    image: valkey/valkey:9.2
+    container_name: centinela-valkey
+    restart: always
+    networks:
+    - aura-network
+    command: valkey-server --save 60 1 --loglevel notice
+    volumes:
+    - ./data/valkey:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
   centinela-ai:
     build: .
     container_name: centinela-ai
     restart: always
+    depends_on:
+      centinela-db:
+        condition: service_healthy
+      centinela-valkey:
+        condition: service_healthy
     cap_add:
     - SYS_PTRACE
     networks:
@@ -31,7 +78,7 @@ services:
     - DB_NAME=${DB_NAME:-centinela_db}
     - DB_USER=${DB_USER:-centinela_user}
     - DB_PASSWORD=${DB_PASSWORD:?DB_PASSWORD must be set in .env}
-    - VALKEY_HOST=${VALKEY_HOST:-192.0.2.15}
+    - VALKEY_HOST=${VALKEY_HOST:-centinela-valkey}
     - AUTHENTIK_URL=${AUTHENTIK_URL:-https://auth.example.internal}
     - AUTHENTIK_CLIENT_ID=${AUTHENTIK_CLIENT_ID:-centinela-ai}
     - AUTHENTIK_CLIENT_SECRET=${AUTHENTIK_CLIENT_SECRET}
@@ -59,6 +106,11 @@ services:
       dockerfile: Dockerfile.backend
     container_name: centinela-backend
     restart: always
+    depends_on:
+      centinela-db:
+        condition: service_healthy
+      centinela-valkey:
+        condition: service_healthy
     # Liveness only (queries nothing): a probe on /api/health, which checks a dozen services, would turn slowness into "unhealthy".
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8000/api/health/live"]
@@ -81,6 +133,7 @@ services:
     - DB_NAME=${DB_NAME:-centinela_db}
     - DB_USER=${DB_USER:-centinela_user}
     - DB_PASSWORD=${DB_PASSWORD:?DB_PASSWORD must be set in .env}
+    - VALKEY_HOST=${VALKEY_HOST:-centinela-valkey}
     - GOOGLE_API_KEY=${GOOGLE_API_KEY}
     - GROQ_API_KEY=${GROQ_API_KEY}
     - VAULT_ADDR=${VAULT_ADDR:-https://vault.example.internal}
@@ -216,6 +269,7 @@ services:
     - DB_NAME=${DB_NAME:-centinela_db}
     - DB_USER=${DB_USER:-centinela_user}
     - DB_PASSWORD=${DB_PASSWORD:?DB_PASSWORD must be set in .env}
+    - VALKEY_HOST=${VALKEY_HOST:-centinela-valkey}
     - GOOGLE_API_KEY=${GOOGLE_API_KEY}
     - GROQ_API_KEY=${GROQ_API_KEY}
     - VAULT_ADDR=${VAULT_ADDR:-https://vault.example.internal}
@@ -224,7 +278,10 @@ services:
     - ANSIBLE_BECOME_PASS=${ANSIBLE_BECOME_PASS:-}
     command: python sentinel.py
     depends_on:
-    - centinela-ai
+      centinela-db:
+        condition: service_healthy
+      centinela-ai:
+        condition: service_started
     deploy:
       resources:
         limits:
@@ -283,11 +340,11 @@ services:
     image: falcosecurity/falcosidekick:latest
     container_name: falcosidekick
     restart: always
+    depends_on:
+      centinela-valkey:
+        condition: service_healthy
     environment:
-    # Matches the real Valkey instance this whole ecosystem already uses (192.0.2.15, see
-    # core/db_manager.py / VALKEY_HOST) -- "***REMOVED-SECRET***" is not a resolvable hostname
-    # inside aura-network.
-    - REDIS_ADDRESS=192.0.2.15:6379
+    - REDIS_ADDRESS=${VALKEY_HOST:-centinela-valkey}:6379
     # REDIS_STORAGEKEY is set here to document intent, but this falcosidekick build does not
     # actually honor it -- confirmed live that every real event still lands in a plain "falco"
     # list regardless of this value. centinela.py's process_falco_alerts() consumes from "falco"
@@ -385,10 +442,13 @@ services:
     image: sonarqube:26.11.0.134175-community
     container_name: centinela-sonarqube
     restart: always
+    depends_on:
+      centinela-db:
+        condition: service_healthy
     networks:
       - aura-network
     environment:
-      - SONAR_JDBC_URL=jdbc:postgresql://192.0.2.15:5432/centinela_sonarqube_db?options=-c%20idle_in_transaction_session_timeout%3D0
+      - SONAR_JDBC_URL=jdbc:postgresql://${SONARQUBE_DB_HOST:-centinela-db}:5432/centinela_sonarqube_db?options=-c%20idle_in_transaction_session_timeout%3D0
       - SONAR_JDBC_USERNAME=${SONARQUBE_DB_USER:-centinela_sonarqube_user}
       - SONAR_JDBC_PASSWORD=${SONARQUBE_DB_PASSWORD}
     # No nproc ulimit here -- confirmed live this is a real Docker footgun, not a SonarQube

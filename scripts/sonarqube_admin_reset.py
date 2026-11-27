@@ -51,7 +51,7 @@ def set_env(key: str, value: str) -> None:
 
 
 def main() -> int:
-    conn = psycopg2.connect(host=os.getenv("SONARQUBE_DB_HOST", "192.0.2.15"), dbname="centinela_sonarqube_db",
+    conn = psycopg2.connect(host=os.getenv("SONARQUBE_DB_HOST", "centinela-db"), dbname="centinela_sonarqube_db",
                             user=os.environ["SONARQUBE_DB_USER"], password=os.environ["SONARQUBE_DB_PASSWORD"])
     cur = conn.cursor()
     cur.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'users'")
