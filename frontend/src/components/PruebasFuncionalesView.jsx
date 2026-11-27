@@ -139,6 +139,30 @@ function RunDetail({ runId }) {
   )
 }
 
+// Mutation score (PIT/Stryker); a click lists the surviving mutants: the lines no test really checks.
+function MutationCell({ s }) {
+  const [open, setOpen] = useState(false)
+  if (s?.mutation_score_pct == null) return <span className="text-slate-500">—</span>
+  const score = s.mutation_score_pct
+  const tone = score >= 80 ? 'text-emerald-400' : score >= 60 ? 'text-amber-400' : 'text-red-400'
+  const survivors = s.survived_mutants || []
+  return (
+    <div>
+      <button type="button" className={`font-bold ${tone} underline-offset-2 hover:underline`} onClick={() => setOpen(o => !o)}
+        aria-expanded={open} title="Ver mutantes que sobrevivieron">
+        {pct(score)} <span className="text-[10px] text-slate-500 font-normal">({s.mutants_killed}/{s.mutants_total})</span>
+      </button>
+      {open && (
+        <ul className="mt-1 space-y-0.5 text-[10px] text-slate-400 max-w-xs">
+          {survivors.map((m, i) => (
+            <li key={i}>{m.file}{m.line ? `:${m.line}` : ''} · {m.mutator} · {m.status === 'NO_COVERAGE' || m.status === 'NoCoverage' ? 'sin prueba' : 'sobrevivió'}</li>))}
+          {!survivors.length && <li>Ningún mutante sobrevivió.</li>}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 const yesNo = (v) => (v === true ? 'Sí' : v === false ? 'No encontradas' : '—')
 
 // CI test reports (JUnit/JaCoCo) of the projects, read by centinela-smart-tests. Read-only: Centinela never runs the project's tests.
@@ -152,7 +176,7 @@ export function CiReports({ reports }) {
       <div className="overflow-x-auto">
         <table className="w-full text-[12px]">
           <thead className="text-slate-500 text-left">
-            <tr>{['Activo / rama', 'Pruebas', 'Fallidas', 'Omitidas', 'Cobertura líneas', 'Cobertura ramas', '401', '403', '409', 'Recibido']
+            <tr>{['Activo / rama', 'Pruebas', 'Fallidas', 'Omitidas', 'Cobertura líneas', 'Cobertura ramas', 'Mutación', '401', '403', '409', 'Recibido']
               .map(h => <th key={h} className="px-3 py-2 font-bold">{h}</th>)}</tr>
           </thead>
           <tbody>
@@ -165,6 +189,7 @@ export function CiReports({ reports }) {
                 <td className="px-3 py-2">{r.skipped}</td>
                 <td className="px-3 py-2">{pct(r.coverage_line_pct)}</td>
                 <td className="px-3 py-2">{pct(r.coverage_branch_pct)}</td>
+                <td className="px-3 py-2"><MutationCell s={r.summary} /></td>
                 {['has_401_tests', 'has_403_tests', 'has_409_tests'].map(k => (
                   <td key={k} className={`px-3 py-2 ${r[k] === false ? 'text-amber-400' : ''}`}>{yesNo(r[k])}</td>))}
                 <td className="px-3 py-2 text-slate-500">{when(r.received_at)}</td>
@@ -175,6 +200,8 @@ export function CiReports({ reports }) {
       </div>
       <div className="px-4 py-2 text-[11px] text-slate-500 border-t border-slate-800">
         Las pruebas de 401/403/409 se detectan por el nombre de la prueba: «No encontradas» significa que ningún nombre las menciona, no que no existan.
+        {' '}Mutación: porcentaje de cambios introducidos a propósito en el código que alguna prueba detectó (PIT/Stryker); un mutante que sobrevive es una
+        línea que ninguna prueba verifica de verdad.
       </div>
     </div>
   )

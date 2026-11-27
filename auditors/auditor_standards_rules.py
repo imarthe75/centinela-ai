@@ -18,6 +18,11 @@ Added 2026-10-27 from the shared organisation skills (database standard, Starter
   API-ENDPOINT-UNDOCUMENTED    Spring controller endpoints without an OpenAPI @Operation (per file, count of undocumented endpoints).
   SPRING-JPA-DDL-AUTO-SCHEMA-CHANGE (vulnerability)  Hibernate allowed to alter/drop the schema at startup.
   FRONTEND-OIDC-INSECURE-CONFIG     (vulnerability)  OIDC client accepting HTTP / unvalidated discovery outside the local environment.
+
+Added 2026-11-23 from the Starter "Módulo X" standard (soft delete that can be restored):
+  SQL-SOFT-DELETE-NO-CHECK     table with `activo` + `borrado` and no CHECK that forbids both true at once (per file).
+  JPA-SQLRESTRICTION-SOFT-DELETE  `@SQLRestriction`/`@Where` hiding `borrado` rows: duplicates against deleted rows and the restore
+                               flow then need native `SELECT *`; filter in a Specification instead.
 Heuristics, and they say so in their description.
 """
 import os
@@ -146,7 +151,7 @@ def _sql(file_path, content, out):
     clean = re.sub(r"--[^\n]*", lambda m: " " * len(m.group(0)), clean)
     lines = content.splitlines()
     agg = {"SQL-PK-NOT-UUID": [], "SQL-TIMESTAMP-WITHOUT-TIMEZONE": [], "SQL-JSON-NOT-JSONB": [], "SQL-FLOAT-FOR-MONEY": [],
-           "SQL-TABLE-WITHOUT-AUDIT-COLUMNS": []}
+           "SQL-TABLE-WITHOUT-AUDIT-COLUMNS": [], "SQL-SOFT-DELETE-NO-CHECK": []}
     for m in _SQL_TABLE.finditer(clean):
         if m.group("mod").strip() or not m.group("rest").startswith("("):
             continue                                                     # temp tables, CREATE TABLE AS, partitions
@@ -176,6 +181,10 @@ def _sql(file_path, content, out):
                 agg["SQL-TIMESTAMP-WITHOUT-TIMEZONE"].append((line, name))
             if not re.search(r"\brow_version\b", cols, re.IGNORECASE):
                 agg["SQL-TABLE-WITHOUT-AUDIT-COLUMNS"].append((line, name))
+        if (re.search(_COLDEF + r"\"?activo\"?\s+bool", cols, re.IGNORECASE | re.MULTILINE)
+                and re.search(_COLDEF + r"\"?borrado\"?\s+bool", cols, re.IGNORECASE | re.MULTILINE)
+                and not re.search(r"CHECK\s*\((?:[^;]*?\bactivo\b[^;]*?\bborrado\b|[^;]*?\bborrado\b[^;]*?\bactivo\b)", cols, re.IGNORECASE)):
+            agg["SQL-SOFT-DELETE-NO-CHECK"].append((line, name))
         if re.search(_COLDEF + r"\"?\w+\"?\s+json\b(?!b)", cols, re.IGNORECASE | re.MULTILINE):
             agg["SQL-JSON-NOT-JSONB"].append((line, name))
         if _MONEY_COL.search(cols):
@@ -188,6 +197,9 @@ def _sql(file_path, content, out):
         "SQL-FLOAT-FOR-MONEY": ("MEDIUM", "montos con `money`/`real`/`float`/`double precision`: el redondeo binario altera importes; usa `numeric(p,s)`"),
         "SQL-TABLE-WITHOUT-AUDIT-COLUMNS": ("LOW", "tablas sin las columnas canónicas del estándar de auditoría de base de datos (`ref`, `row_version`, `fecha_*`, "
                                             "`usuario_*`, `activo`, `borrado`): `audit_biu` no puede mantenerlas ni hay concurrencia optimista"),
+        "SQL-SOFT-DELETE-NO-CHECK": ("LOW", "`activo` y `borrado` sin la restricción `chk_activo_borrado` (`CHECK (NOT (activo AND borrado))`): un "
+                                     "registro puede quedar borrado y activo a la vez y reaparecer en consultas que solo filtran por `activo`. "
+                                     "Si la restricción se agrega en otra migración, este aviso no la ve"),
     }
     for rule, items in agg.items():
         if items:
@@ -248,6 +260,12 @@ def _java(file_path, content, lines, out):
         _add(out, "FIELD-INJECTION-AUTOWIRED", "LOW", field_inj[0], lines,
              f"{len(field_inj)} campo(s) con `@Autowired`: usa inyección por constructor con campos `final` (`@RequiredArgsConstructor`); "
              "las dependencias quedan explícitas y la clase se puede probar sin Spring.")
+    m = re.search(r"@(?:SQLRestriction|Where)\s*\(\s*(?:clause\s*=\s*)?\"[^\"]*\bborrado\b", content)
+    if m and re.search(r"@Entity\b|@MappedSuperclass\b", content):
+        _add(out, "JPA-SQLRESTRICTION-SOFT-DELETE", "LOW", content.count("\n", 0, m.start()) + 1, lines,
+             "`@SQLRestriction`/`@Where` oculta los registros borrados en TODA consulta: ya no se puede detectar un duplicado borrado ni "
+             "restablecerlo sin SQL nativo (`SELECT *`). Filtra `borrado = false` en una `Specification` y consulta por id incluyendo borrados "
+             "solo en eliminar/restablecer.")
     m = re.search(r"List<\s*Object\s*\[\]\s*>|\bObject\s*\[\]\s+\w+\s*\(", content)
     if m:
         _add(out, "JPA-OBJECT-ARRAY-RESULT", "LOW", content.count("\n", 0, m.start()) + 1, lines,

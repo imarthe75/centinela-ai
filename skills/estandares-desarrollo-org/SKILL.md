@@ -29,25 +29,41 @@ con `preflight`, corrección regla por regla en `prevencion-hallazgos-seguridad-
 | Pruebas | `backend-pruebas-unitarias`, `bdd-spec-driven-development`, `bdd-frontend-playwright`, `generacion-pruebas-servicios` |
 | Cualquier código, configuración, SQL, Dockerfile o pipeline | `prevencion-hallazgos-seguridad-calidad` (reglas del escáner y lista de chequeo antes de entregar) |
 | Plan o cambio grande | `blueprint`, `writing-plans`, `preflight` |
-| Consolidar una auditoría de seguridad o verificar un cierre | `triage-findings`, `consolidacion-auditoria-seguridad-generica` |
+| Consolidar una auditoría de seguridad o verificar un cierre | `triage-findings`, `consolidacion-auditorias-seguridad` |
 | Requerimientos, diseño funcional, pruebas/UAT o ticket de soporte | `metodologia-ca` (Manual v3.7 y guías) |
 | Entregable de metodología the organization | `generador-entregables-ca` (genera el `.docx`), `resident-entregables-ca` (evidencia de Centinela) |
 | Módulo del CORE/Starter (usuarios, roles, menús, folios, bitácora, correos, citas…) | `reglas-negocio-core-starter` |
 | Error o prueba que falla | `systematic-debugging` |
 
-Reglas por lenguaje: `clean-code-contract/references/` (`java.md`, `angular.md`, `typescript.md`, comunes). Lo que Centinela detecta y cómo
-corregirlo: `prevencion-hallazgos-seguridad-calidad`.
+Reglas por lenguaje y comunes: `rules/` del kit (`rules/java`, `rules/angular`, `rules/typescript`, `rules/python`, `rules/postgres`,
+`rules/common`). Lo que Centinela detecta y cómo corregirlo: `prevencion-hallazgos-seguridad-calidad`.
 
-## Kit de agente para la raíz del proyecto (`templates/`)
-Copia el contenido de `templates/` a la raíz del repositorio y las skills a `.claude/skills/` (Claude Code) o `.agents/skills/` (otros
-agentes):
-| Archivo o carpeta | Para qué |
+## Términos genéricos y su equivalente en org
+Las skills, reglas y subagentes que vienen de resident-agent-os usan términos neutros. En un proyecto org significan:
+| Término en las skills | En org |
 |---|---|
-| `AGENTS.md` | Instrucciones para cualquier agente (Codex, Gemini, Copilot, Claude). Llena la sección «Proyecto». |
-| `CLAUDE.md` | Claude Code; remite a `AGENTS.md` para no duplicar reglas. |
-| `rules/` | Reglas detalladas: Centinela (`rules/centinela/`), comunes (honestidad, seguridad por capa, documentación, CMMI/ISO, BD, pruebas, accesibilidad, versiones) y por lenguaje (Java/Spring Boot, Angular, TypeScript, Python, PostgreSQL). |
-| `agents/` | Subagentes de revisión de código, de seguridad, arquitecto y planificador. |
-| `contexts/` | Modos de trabajo: desarrollo, revisión, investigación. |
+| plantilla base (Java, Angular) | Starter de GitLab: `starters/starter-backend` y `starters/starter-frontend`, rama `desarrollo` |
+| proveedor OIDC, proveedor de identidad | Authentik |
+| escáner, escáner de seguridad | Centinela (consulta previa con `preflight`; criterio de aceptación en `rules/centinela/rules.md`) |
+| ejecutor de pruebas funcionales contra el ambiente desplegado | centinela-smart-tests |
+| tablero o escáner que lee reportes de CI | Centinela, pestaña «Pruebas funcionales → Reportes de CI» (`ci-report` de centinela-smart-tests) |
+| generador de UUIDv7 del proyecto | `IdGenerator.newId()` del Starter |
+| utilidad única de escape para `LIKE` | `LikeUtils.escapeLike` del Starter |
+| conversión de entidad a respuesta | método estático `from<Entidad>()` en el `record` de respuesta (el Starter no usa MapStruct) |
+| paquete `com.<organizacion>.<proyecto>` o `com.ejemplo.app` | `com.org.<proyecto>` |
+| variable del secreto M2M (`OIDC_M2M_CLIENT_SECRET`) | `AUTHENTIK_M2M_CLIENT_SECRET` |
+| bitácora con integridad verificable | skill `secure-forensic-audit` |
+| patrones de módulos viejos que no se copian | los del módulo `roles` del Starter (lista en `modulo-x-starter`) |
+| estándar de auditoría de la base | Estándar de auditoría org (`postgres-audit`) |
+| metodología y entregables | `metodologia-ca` y `generador-entregables-ca` |
+| flujo genérico de especificación (`changes/`) | `/spec` con `sdd-org` (`docs/specs/<slug>/`) |
+| catálogo de reglas de negocio de la plantilla base | `reglas-negocio-core-starter` (CORE/Starter) |
+| evidencia medida para los entregables | `resident-entregables-ca` (artefactos `ART-*` y API de Centinela) |
+| arquitectura de temas del frontend | `theming-architecture` (presets institucionales del Starter) |
 
-`AGENTS.md` enumera estas carpetas: un agente que lo lee encuentra el resto. Al cambiar una regla aquí, se cambia también en
-`clean-code-contract/references/` si tiene equivalente.
+Qué skill org especializa a qué pieza genérica: `KIT_MANIFEST.json` del kit (`specializes`).
+
+## Kit de agente
+El kit (zip que publica Centinela) trae `AGENTS.md`, `CLAUDE.md`, `rules/`, `agents/`, `contexts/`, `commands/`, `templates/`,
+`verifiers/`, `scripts/` y `.claude/settings.json` para la raíz del proyecto, y estas skills para `.claude/skills/` o `.agents/skills/`. Su
+`README.md` dice qué copiar y qué usa cada rol. `AGENTS.md` enumera las carpetas: un agente que lo lee encuentra el resto.

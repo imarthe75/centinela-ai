@@ -1,7 +1,8 @@
 """CI test report summaries sent by centinela-smart-tests (its ci_report.summarize_dir): validation, storage and queries.
 
 The summary is accepted only with sane, non-negative integer totals (failures + errors + skipped <= tests) and percentages in 0..100;
-anything else is rejected whole. Re-sending the same pipeline (asset, project, commit, pipeline) replaces it. Nothing here runs tests.
+anything else is rejected whole. Mutation testing (PIT/Stryker, optional): killed + survived + no_coverage must equal the total and the
+score must match killed/total; the survivors list is kept (up to 50) so the screen shows which lines no test really checks. Re-sending the same pipeline (asset, project, commit, pipeline) replaces it. Nothing here runs tests.
 """
 from __future__ import annotations
 
@@ -51,11 +52,24 @@ def validate(payload: Dict[str, Any]) -> Dict[str, Any]:
         raise CIReportError("fallos + errores + omitidas supera el total de pruebas")
     row.update({k: _pct(s, k) for k in ("coverage_line_pct", "coverage_branch_pct")})
     row.update({k: _flag(s, k) for k in ("has_401_tests", "has_403_tests", "has_409_tests")})
+    if s.get("mutants_total") is not None or s.get("mutation_score_pct") is not None:
+        mt = {k: _int(s, k) for k in ("mutants_total", "mutants_killed", "mutants_survived", "mutants_no_coverage")}
+        if mt["mutants_killed"] + mt["mutants_survived"] + mt["mutants_no_coverage"] != mt["mutants_total"]:
+            raise CIReportError("mutantes eliminados + sobrevivientes + sin cobertura no suman el total")
+        score = _pct(s, "mutation_score_pct")
+        expected = round(100.0 * mt["mutants_killed"] / mt["mutants_total"], 1) if mt["mutants_total"] else None
+        if score != expected:
+            raise CIReportError("summary.mutation_score_pct no corresponde a eliminados / total")
     run = payload.get("run") or {}
     row.update({"asset_name": asset[:300], "project": str(run.get("project") or "")[:200], "ref": str(run.get("ref") or "")[:200],
                 "commit_sha": str(run.get("commit") or "")[:80], "pipeline": str(run.get("pipeline") or "")[:300]})
     clean = {k: s.get(k) for k in ("tests", "failures", "errors", "skipped", "suites", "duration_s", "coverage_line_pct", "coverage_branch_pct",
-                                   "has_401_tests", "has_403_tests", "has_409_tests", "detection_note", "files", "rejected")}
+                                   "has_401_tests", "has_403_tests", "has_409_tests", "detection_note", "files", "rejected",
+                                   "mutation_tool", "mutants_total", "mutants_killed", "mutants_survived", "mutants_no_coverage",
+                                   "mutation_score_pct")}
+    clean["survived_mutants"] = [{"file": str(m.get("file") or "")[:200], "line": m.get("line") if isinstance(m.get("line"), int) else None,
+                                  "mutator": str(m.get("mutator") or "")[:80], "status": str(m.get("status") or "")[:20]}
+                                 for m in (s.get("survived_mutants") or [])[:50] if isinstance(m, dict)]
     clean["failed_tests"] = [{"test": str(f.get("test", ""))[:200], "kind": str(f.get("kind", ""))[:20]}
                              for f in (s.get("failed_tests") or [])[:100] if isinstance(f, dict)]
     row["summary"] = clean

@@ -461,25 +461,93 @@ class GitLabIntegrator:
             "total_vulnerabilities": total_findings
         }
 
-    def scan_all_projects(self) -> Dict[str, Any]:
-        """Fetches all GitLab projects, clones/pulls each, and executes full Omni-Audit."""
+    def scan_all_projects(
+        self,
+        run_id: Optional[str] = None,
+        resume_manifest: Optional[str] = None,
+        manifest_dir: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Fetches all GitLab projects, clones/pulls each, and executes full Omni-Audit.
+
+        Persists progress atomically via `core.scan_manifest.ScanManifest`. When `resume_manifest`
+        is provided, targets already marked `done` or `skipped` in that manifest are skipped while
+        `pending`, `failed`, and interrupted `running` targets are audited.
+        """
+        from datetime import datetime, timezone
+        import time as _time
+        import traceback
+        from core import gitlab_instances
+        from core.scan_manifest import ScanManifest
+
         projects = self.fetch_projects()
-        summary = {
+        project_targets = [
+            (proj, proj.get("path_with_namespace") or proj.get("name") or str(proj.get("id") or "unknown"))
+            for proj in projects
+        ]
+
+        resumed = False
+        if resume_manifest:
+            manifest = ScanManifest.load(resume_manifest)
+            pending_set = set(manifest.pending_targets())
+            resumed = True
+        else:
+            effective_run_id = run_id or f"{self.instance.key}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+            manifest = ScanManifest.create(
+                run_id=effective_run_id,
+                instance=self.instance.key,
+                targets=[t for _, t in project_targets],
+                manifest_dir=manifest_dir,
+                metadata={"gitlab_url": self.gitlab_url},
+            )
+            pending_set = None
+
+        summary: Dict[str, Any] = {
+            "run_id": manifest.data.get("run_id"),
+            "manifest_path": str(manifest.path),
+            "resumed": resumed,
             "total_projects": len(projects),
             "scanned_projects": 0,
+            "skipped_resumed": 0,
+            "failed_projects": 0,
             "total_vulnerabilities": 0,
-            "projects_breakdown": []
+            "projects_breakdown": [],
         }
 
-        from core import gitlab_instances
         exclusions = gitlab_instances.scan_exclusions()
-        for proj in projects:
-            if gitlab_instances.is_scan_excluded(self.instance, proj.get("path_with_namespace") or "", exclusions):
+        for proj, target in project_targets:
+            if pending_set is not None and target not in pending_set:
+                summary["skipped_resumed"] += 1
                 continue
-            res = self.scan_single_project(proj)
-            if res.get("status") == "success":
+            if gitlab_instances.is_scan_excluded(self.instance, target, exclusions):
+                manifest.mark_skipped(target, "excluded")
+                continue
+
+            manifest.mark_running(target)
+            t0 = _time.monotonic()
+            try:
+                res = self.scan_single_project(proj)
+            except Exception as exc:
+                duration_s = _time.monotonic() - t0
+                traceback.print_exc()
+                logging.getLogger(__name__).error(
+                    "[GitLab-Integrator] Unhandled error scanning %s: %s", target, exc, exc_info=True
+                )
+                manifest.mark_failed(target, str(exc), duration_s=duration_s)
+                summary["failed_projects"] += 1
+                continue
+
+            duration_s = _time.monotonic() - t0
+            status = res.get("status")
+            if status == "success":
+                vulns = int(res.get("total_vulnerabilities") or 0)
+                manifest.mark_done(
+                    target,
+                    commit_sha=str(res.get("commit_sha") or ""),
+                    findings_count=vulns,
+                    duration_s=duration_s,
+                )
                 summary["scanned_projects"] += 1
-                summary["total_vulnerabilities"] += res.get("total_vulnerabilities", 0)
+                summary["total_vulnerabilities"] += vulns
                 summary["projects_breakdown"].append({
                     "id": res.get("project_id"),
                     "asset_id": res.get("asset_id"),
@@ -490,9 +558,15 @@ class GitLabIntegrator:
                     "sca_count": res.get("sca_count", 0),
                     "standards_count": res.get("standards_count", 0),
                     "sonarqube_count": res.get("sonarqube_count", 0),
-                    "total_vulnerabilities": res.get("total_vulnerabilities", 0)
+                    "total_vulnerabilities": vulns,
                 })
+            elif status == "skipped":
+                manifest.mark_skipped(target, str(res.get("reason") or "skipped"))
+            else:
+                manifest.mark_failed(target, str(res.get("reason") or status or "scan_error"), duration_s=duration_s)
+                summary["failed_projects"] += 1
 
+        summary["manifest_summary"] = manifest.summary()
         return summary
 
 

@@ -136,7 +136,47 @@ def get_status() -> dict:
             "reference_limit": _reference_for(t["label"]),
         })
     return {"generated_at": now.isoformat(), "day_basis": "UTC (los topes diarios de casi todos los proveedores reinician ~00:00 UTC)",
-            "tiers": result}
+            "tiers": result, "by_purpose": usage_by_purpose()}
+
+
+PURPOSE_LABELS = {"correlation": "Análisis de hallazgos", "verification": "Segunda opinión (bajas de severidad)",
+                  "mr_review": "Revisión de MR", "incident_summary": "Resumen de incidentes", "remediation_report": "Reporte de remediación",
+                  "agent_review": "Revisión de agentes", "investigation": "Investigación de alertas", None: "Sin clasificar"}
+
+
+def usage_by_purpose(days: int = 7) -> dict:
+    """Costo de la IA por tarea en los últimos `days` días: intentos, tokens, tiempo y, donde la llamada pertenece a un hallazgo, cuánto
+    cuesta en promedio cada hallazgo (todos los intentos de la cascada cuentan, también los fallidos: son tiempo de espera real)."""
+    with db_manager.get_db_cursor() as cur:
+        cur.execute(
+            """
+            SELECT purpose,
+                   COUNT(*) FILTER (WHERE ok) AS ok_calls,
+                   COUNT(*) FILTER (WHERE NOT ok) AS failed_calls,
+                   COALESCE(SUM(prompt_tokens), 0) + COALESCE(SUM(completion_tokens), 0) AS tokens,
+                   COALESCE(SUM(latency_ms), 0) AS total_ms,
+                   COALESCE(AVG(latency_ms) FILTER (WHERE ok), 0) AS avg_ok_ms,
+                   COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms) FILTER (WHERE ok), 0) AS p95_ok_ms,
+                   COUNT(DISTINCT vuln_id) AS findings
+            FROM public.ai_provider_usage
+            WHERE ts >= NOW() - make_interval(days => %s)
+            GROUP BY purpose ORDER BY COUNT(*) DESC
+            """, (days,))
+        rows = cur.fetchall()
+    out = []
+    for purpose, ok_calls, failed, tokens, total_ms, avg_ok_ms, p95_ok_ms, findings in rows:
+        findings = int(findings or 0)
+        out.append({
+            "purpose": purpose, "label": PURPOSE_LABELS.get(purpose, purpose),
+            "ok_calls": int(ok_calls), "failed_calls": int(failed), "tokens": int(tokens),
+            "total_seconds": round(int(total_ms) / 1000, 1), "avg_ok_seconds": round(float(avg_ok_ms) / 1000, 1),
+            "p95_ok_seconds": round(float(p95_ok_ms) / 1000, 1),   # the mean hides the tail
+            "findings": findings,
+            "tokens_per_finding": round(int(tokens) / findings) if findings else None,
+            "seconds_per_finding": round(int(total_ms) / 1000 / findings, 1) if findings else None,
+            "attempts_per_finding": round((int(ok_calls) + int(failed)) / findings, 2) if findings else None,
+        })
+    return {"days": days, "rows": out}
 
 
 def _groq_probe(model: str) -> dict:

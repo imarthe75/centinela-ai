@@ -703,7 +703,9 @@ Cadena ATT&CK observada: {', '.join(r['kill_chain'] or []) or 'n/d'}
 Línea de tiempo:
 {r['narrative']}
 """
-            summary = __import__('centinela').call_ai_cascade(prompt, want_json=False)
+            from core.ai_call_context import ai_call_context
+            with ai_call_context("incident_summary"):
+                summary = __import__('centinela').call_ai_cascade(prompt, want_json=False)
             if summary and summary.strip():
                 with db_manager.get_db_cursor() as wcur:
                     wcur.execute("UPDATE public.incidents SET ai_summary = %s WHERE id = %s",

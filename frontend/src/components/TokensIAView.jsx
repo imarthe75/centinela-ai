@@ -163,10 +163,46 @@ export default function TokensIAView() {
             })}
           </div>
 
+          {data.by_purpose?.rows?.length > 0 && (
+            <div className="bg-[#0F172A] border border-white/5 rounded-2xl p-5">
+              <p className="text-white font-bold">Costo por tarea (últimos {data.by_purpose.days} días)</p>
+              <p className="text-slate-500 text-xs mt-0.5 mb-3">
+                Todos los intentos cuentan, también los fallidos: son tiempo de espera real de la cascada. «Por hallazgo» solo aplica a
+                las tareas que trabajan sobre un hallazgo.
+              </p>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="text-slate-500 uppercase tracking-wider text-[10px]">
+                    <tr>
+                      <th className="py-2 pr-3">Tarea</th><th className="py-2 pr-3">Llamadas OK / fallo</th><th className="py-2 pr-3">Tokens</th>
+                      <th className="py-2 pr-3" title="Latencia de las llamadas correctas: el promedio esconde las lentas">Latencia prom. / p95 (s)</th>
+                      <th className="py-2 pr-3">Hallazgos</th><th className="py-2 pr-3">Tokens por hallazgo</th>
+                      <th className="py-2 pr-3">Segundos por hallazgo</th><th className="py-2 pr-3">Intentos por hallazgo</th>
+                    </tr>
+                  </thead>
+                  <tbody className="text-slate-300">
+                    {data.by_purpose.rows.map((r) => (
+                      <tr key={r.purpose || 'none'} className="border-t border-white/5">
+                        <td className="py-2 pr-3 text-white font-bold">{r.label}</td>
+                        <td className="py-2 pr-3">{fmt(r.ok_calls)} / {fmt(r.failed_calls)}</td>
+                        <td className="py-2 pr-3">{fmt(r.tokens)}</td>
+                        <td className="py-2 pr-3">{r.avg_ok_seconds} / {r.p95_ok_seconds}</td>
+                        <td className="py-2 pr-3">{r.findings ? fmt(r.findings) : '—'}</td>
+                        <td className="py-2 pr-3">{r.tokens_per_finding != null ? fmt(r.tokens_per_finding) : '—'}</td>
+                        <td className="py-2 pr-3">{r.seconds_per_finding != null ? r.seconds_per_finding : '—'}</td>
+                        <td className="py-2 pr-3">{r.attempts_per_finding != null ? r.attempts_per_finding : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           <div className="text-[11px] text-slate-500 leading-relaxed">
             <p>• <b>Medido por Centinela</b>: llamadas y tokens salen de cada intento real de la cascada. Los días se cuentan en {data.day_basis}</p>
             <p>• <b>Cuota real</b> solo se puede consultar en Groq y OpenRouter. {probe?.not_probeable || 'Gemini, Cloudflare, NVIDIA, Mistral, Cerebras y SambaNova no la exponen por API: ahí se ve lo medido por Centinela y el último error de cuota.'}</p>
-            <p>• El historial empieza cuando se desplegó este monitor; antes no se registraba el consumo.</p>
+            <p>• El historial empieza cuando se desplegó este monitor; antes no se registraba el consumo. Las llamadas anteriores a que se registrara la tarea aparecen como «Sin clasificar».</p>
           </div>
         </>
       )}

@@ -179,6 +179,8 @@ _INFORMATIONAL_CVE_EXACT = {
     "SQL-PK-NOT-UUID", "SQL-TIMESTAMP-WITHOUT-TIMEZONE", "SQL-JSON-NOT-JSONB", "SQL-FLOAT-FOR-MONEY", "SQL-TABLE-WITHOUT-AUDIT-COLUMNS",
     "TRANSACTIONAL-ON-CONTROLLER", "FIELD-INJECTION-AUTOWIRED", "JPA-OBJECT-ARRAY-RESULT", "FRONTEND-HARDCODED-API-URL",
     "API-ENDPOINT-UNDOCUMENTED",
+    # Starter "Módulo X" soft-delete/restore standard (2026-11-23): conformance, not individually exploitable
+    "SQL-SOFT-DELETE-NO-CHECK", "JPA-SQLRESTRICTION-SOFT-DELETE",
     # CORE/Starter business-rule catalogue (2026-10-28): data-model conformance (leading zeros), not exploitable
     "NUMERIC-CODE-STORED-AS-NUMBER",
     # compiled build output committed to git (ADR-0022): repository hygiene, not exploitable by itself

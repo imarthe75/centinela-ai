@@ -1,3 +1,6 @@
 [submodule "libs/centinela-core"]
 	path = libs/centinela-core
 	url = ../centinela-core.git
+[submodule "libs/resident-agent-os"]
+	path = libs/resident-agent-os
+	url = ../resident-agent-os.git

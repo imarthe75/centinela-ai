@@ -317,13 +317,15 @@ def _record_ai_usage(label, ok, usage, started_at, error_text=None, error_kind=N
         model = label.split(":", 1)[1] if ":" in label else {
             "groq": model_name, "google_genai": google_model_name, "nvidia_nim": nvidia_model_name,
             "openrouter": openrouter_model_name}.get(label)
+        from core.ai_call_context import current as _ai_call_current
+        purpose, vuln_id = _ai_call_current()
         with db_manager.get_db_cursor() as cur:
             cur.execute(
                 """INSERT INTO public.ai_provider_usage
-                   (tier, model, ok, prompt_tokens, completion_tokens, latency_ms, error_kind, error_text, cooldown_until)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s, CASE WHEN %s::int IS NULL THEN NULL ELSE NOW() + (%s::int * INTERVAL '1 second') END)""",
+                   (tier, model, ok, prompt_tokens, completion_tokens, latency_ms, error_kind, error_text, cooldown_until, purpose, vuln_id)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s, CASE WHEN %s::int IS NULL THEN NULL ELSE NOW() + (%s::int * INTERVAL '1 second') END, %s, %s::uuid)""",
                 (label, model, ok, usage.get("prompt"), usage.get("completion"), int((time.time() - started_at) * 1000),
-                 error_kind, (error_text or "")[:500] or None, cooldown_secs, cooldown_secs))
+                 error_kind, (error_text or "")[:500] or None, cooldown_secs, cooldown_secs, purpose, vuln_id))
             _usage_prune_counter["n"] += 1
             if _usage_prune_counter["n"] % 200 == 0:
                 cur.execute("DELETE FROM public.ai_provider_usage WHERE ts < NOW() - INTERVAL '30 days'")
@@ -459,6 +461,7 @@ def call_ai_cascade(prompt_text, want_json=True, avoid_labels=None):
 
 
 from core import ai_verification  # noqa: E402  (ADR-0021)
+from core.ai_call_context import ai_call_context  # noqa: E402  (purpose of each AI call, migration 0011)
 from core.ip_block_script import generate_ip_block_virtual_patch, generate_ip_unblock_script  # noqa: E402  (shared with core/soar_engine.py)
 # ADR-0008 #3: code moved out of this file (re-exported here so existing imports/tests keep working)
 from remediation.heuristics import (
@@ -750,7 +753,8 @@ def correlate_vulnerability(vuln):
     content = ""
     try:
         if not is_synthetic_marker:
-            content = call_ai_cascade(prompt_text) or ""
+            with ai_call_context("correlation", vuln.get("id")):
+                content = call_ai_cascade(prompt_text) or ""
 
         if not content and not is_synthetic_marker and cascade_all_unavailable():
             # Every provider is out of quota right now. If the deterministic engine only has its GENERIC catch-all text for this
@@ -999,7 +1003,8 @@ def _verify_ai_downgrade(vuln, analysis, risk_verdict_info, business_impact_text
     used = {}
 
     def ask(prompt):
-        answer = call_ai_cascade(prompt, want_json=True, avoid_labels=[first_label] if first_label else None)
+        with ai_call_context("verification", vuln.get("id")):
+            answer = call_ai_cascade(prompt, want_json=True, avoid_labels=[first_label] if first_label else None)
         used["label"] = _cascade_state.get("last_label")
         return answer
 
@@ -1050,7 +1055,8 @@ def generate_ai_remediation_report(cve_id, log_output):
         Mantén un tono profesional, tecnológico y minimalista.
     """
 
-    content = call_ai_cascade(prompt_text, want_json=False)
+    with ai_call_context("remediation_report"):
+        content = call_ai_cascade(prompt_text, want_json=False)
     if content:
         return content
     return f"Remediation for {cve_id} completed successfully.\n\nTechnical Log:\n{log_output}"
@@ -1072,6 +1078,8 @@ PATTERN_LEVEL_RULES = re.compile(
     r"SPRING-DEVTOOLS-REMOTE-ENABLED|SPRING-H2-CONSOLE-ENABLED|SPRING-ACTUATOR-SENSITIVE-EXPOSED|"
     # 2026-10-27: ddl-auto peligroso y cliente OIDC sin HTTPS/discovery estricto: misma corrección en cada ocurrencia.
     r"SPRING-JPA-DDL-AUTO-SCHEMA-CHANGE|FRONTEND-OIDC-INSECURE-CONFIG|"
+    # 2026-11-23 (estándar «Módulo X» del Starter): borrado lógico consistente; corrección idéntica.
+    r"SQL-SOFT-DELETE-NO-CHECK|JPA-SQLRESTRICTION-SOFT-DELETE|"
     # 2026-10-28 (auditors/auditor_business_rules.py, catálogo CORE/Starter): corrección idéntica en cada ocurrencia.
     # SEQUENTIAL-FOLIO-FROM-MAX queda fuera: su riesgo depende de si hay bloqueo en otra clase.
     r"PASSWORD-MIN-LENGTH-BELOW-STANDARD|NUMERIC-CODE-STORED-AS-NUMBER|AUDIT-LOG-MUTATION-ENDPOINT|ACCOUNT-ENUMERATION-RESPONSE|"

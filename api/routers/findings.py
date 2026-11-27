@@ -745,7 +745,9 @@ def investigate_alert(data: dict):
         # error the user reported. call_ai_cascade returns the raw text of the first provider
         # that answers, or None if all are down.
         import centinela
-        raw = centinela.call_ai_cascade(prompt, want_json=True)
+        from core.ai_call_context import ai_call_context
+        with ai_call_context("investigation"):
+            raw = centinela.call_ai_cascade(prompt, want_json=True)
         if raw:
             txt = raw.strip()
             if txt.startswith("```"):

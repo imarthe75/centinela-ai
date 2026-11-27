@@ -74,6 +74,26 @@ class TestCIValidate(unittest.TestCase):
             ci.validate({"summary": SUMMARY})
 
 
+class TestCIMutation(unittest.TestCase):
+    MUT = {"mutation_tool": "pit", "mutants_total": 4, "mutants_killed": 2, "mutants_survived": 1, "mutants_no_coverage": 1,
+           "mutation_score_pct": 50.0,
+           "survived_mutants": [{"file": "Sede.java", "line": 52, "mutator": "NullReturnValsMutator", "status": "SURVIVED", "extra": "x"}]}
+
+    def test_mutation_fields_kept(self):
+        a = ci.validate({"asset_name": "x", "summary": {**SUMMARY, **self.MUT}})
+        self.assertEqual(a["summary"]["mutation_score_pct"], 50.0)
+        self.assertEqual(a["summary"]["survived_mutants"], [{"file": "Sede.java", "line": 52, "mutator": "NullReturnValsMutator",
+                                                              "status": "SURVIVED"}])
+
+    def test_inconsistent_mutation_counts_rejected(self):
+        for bad in ({**self.MUT, "mutants_killed": 3}, {**self.MUT, "mutation_score_pct": 90.0}, {**self.MUT, "mutants_total": -1}):
+            with self.assertRaises(ci.CIReportError):
+                ci.validate({"asset_name": "x", "summary": {**SUMMARY, **bad}})
+
+    def test_report_without_mutation_is_still_valid(self):
+        self.assertIsNone(ci.validate({"asset_name": "x", "summary": SUMMARY})["summary"].get("mutation_score_pct"))
+
+
 class TestCIEndpoint(unittest.TestCase):
     def setUp(self):
         from main import app

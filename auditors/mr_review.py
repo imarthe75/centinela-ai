@@ -175,6 +175,20 @@ def decide_state(findings: List[Dict[str, Any]], blocking_severity: str = "HIGH"
     return "success"
 
 
+SEVERITY_TO_P = {"CRITICAL": "P0", "HIGH": "P1", "MEDIUM": "P2", "LOW": "P3", "INFO": "P4", "INFORMATIONAL": "P4"}
+
+
+def review_verdict(findings: List[Dict[str, Any]], state: str) -> str:
+    """Same verdict every reviewer in the agent kit uses: NO APTO when the merge is blocked (a new finding at/above the blocking
+    severity), APTO CON OBSERVACIONES when a new MEDIUM (P2) remains, APTO otherwise. Pre-existing findings never change it."""
+    if state == "failed":
+        return "NO APTO"
+    new = [f for f in findings if not f.get("preexisting")]
+    if any(_SEVERITY_RANK.get(str(f.get("severity", "")).upper(), 0) >= _SEVERITY_RANK.get("MEDIUM", 2) for f in new):
+        return "APTO CON OBSERVACIONES"
+    return "APTO"
+
+
 def _semgrep_changed(repo_dir: str, source_rels: List[str]) -> List[Dict[str, Any]]:
     """Run one scoped semgrep invocation over just the changed source files (no DB write)."""
     if not source_rels:
@@ -290,6 +304,13 @@ def linked_issues(title: str, description: str) -> List[str]:
         if ref not in seen:
             seen.append(ref)
     return seen[:10]
+
+
+def _ask_in_context(centinela_module, prompt):
+    """One MR logic-review call through the shared cascade, recorded as purpose `mr_review` (ai_provider_usage)."""
+    from core.ai_call_context import ai_call_context
+    with ai_call_context("mr_review"):
+        return centinela_module.call_ai_cascade(prompt, want_json=True)
 
 class MRReviewer:
     def __init__(self, gitlab_url: Optional[str] = None, token: Optional[str] = None, instance: Optional[str] = None):
@@ -489,35 +510,58 @@ class MRReviewer:
             if key in already:
                 continue
             extra = f" (también líneas {', '.join(map(str, af['merged_lines']))})" if af.get("merged_lines") else ""
+            sugg_block = ""
+            if af.get("verified_suggestion") and af["verified_suggestion"].get("gitlab_block"):
+                sugg_block = (
+                    "\n\nSugerencia verificada (`git apply --check`):\n"
+                    f"{af['verified_suggestion']['gitlab_block']}\n"
+                )
             body = (
                 f"{MARKER}\n<!-- key:{key} -->\n"
                 f"### 🤖 Centinela IA — posible error de lógica ({af['severity']}{', ' + af['cwe'] if af.get('cwe') else ''})\n\n"
                 f"{af['description']}{extra}\n\n"
-                f"Evidencia: {', '.join('`' + r + '`' for r in af.get('evidence_valid', []))}\n\n"
+                f"Evidencia: {', '.join('`' + r + '`' for r in af.get('evidence_valid', []))}"
+                f"{sugg_block}\n\n"
                 f"_Observación de IA: **no bloquea el merge**. Verifícala; puede ser un falso positivo._"
             )
             if self.post_inline(project_id, mr_iid, diff_refs, af["path"], af["line"], body):
                 ai_posted += 1
 
         state = decide_state(findings, blocking_severity)
+        verdict = review_verdict(findings, state)
         issues = linked_issues(mr.get("title", ""), mr.get("description", ""))
+        behavior_impact = (ai_result or {}).get("behavior_impact") or mr_ai_review.summarize_behavior_impact(raw_changes)
+        impact_cats = list((behavior_impact.get("categories") or {}).keys())
+        impact_line = (
+            f"- Superficie tocada (determinista): **+{behavior_impact.get('lines_added', 0)} / "
+            f"-{behavior_impact.get('lines_removed', 0)} líneas**"
+            + (f" · áreas: {', '.join(f'`{c}`' for c in impact_cats)}" if impact_cats else "")
+            + "\n"
+        )
         by_sev: Dict[str, int] = {}
         for f in findings:
             by_sev[str(f.get("severity", "")).upper()] = by_sev.get(str(f.get("severity", "")).upper(), 0) + 1
-        sev_line = ", ".join(f"{k}: {v}" for k, v in sorted(
+        sev_line = ", ".join(f"{SEVERITY_TO_P.get(k, '')} {k}: {v}".strip() for k, v in sorted(
             by_sev.items(), key=lambda kv: -_SEVERITY_RANK.get(kv[0], 0))) or "0"
+        relocated_note = (
+            f", {ai_result.get('relocated', 0)} reubicadas determinísticamente"
+            if ai_result and ai_result.get("relocated")
+            else ""
+        )
 
         summary = (
             f"{MARKER}\n## 🛡️ Centinela — resumen de revisión de seguridad\n\n"
+            f"**Veredicto: {verdict}**\n\n"
             f"- Archivos cambiados analizados: **{len(changed_paths)}**\n"
-            f"- Hallazgos en líneas nuevas de este MR: **{len(findings)}** ({sev_line})\n"
+            + impact_line
+            + f"- Hallazgos en líneas nuevas de este MR: **{len(findings)}** ({sev_line})\n"
             f"- Estado del check `{STATUS_CONTEXT}`: **{state.upper()}** "
             f"(bloquea a partir de severidad `{blocking_severity.upper()}`)\n"
             + (f"- De ellos, **{preexisting}** ya existían en la rama destino (código movido o copiado) y no bloquean.\n"
                if preexisting else "")
             + (f"- Observaciones de IA sobre lógica (no bloquean): **{len(ai_findings)}**"
                f" ({ai_result.get('candidates', 0)} propuestas, {ai_result.get('refuted', 0)} refutadas por una segunda revisión,"
-               f" {sum((ai_result.get('drops') or {}).values())} descartadas por no verificarse)\n"
+               f" {sum((ai_result.get('drops') or {}).values())} descartadas por no verificarse{relocated_note})\n"
                if ai_result and ai_result.get("status") == "reviewed" else
                ("- Revisión de lógica por IA: sin proveedor disponible en este momento.\n"
                 if ai_result and ai_result.get("status") == "unavailable" else ""))
@@ -543,6 +587,7 @@ class MRReviewer:
             detail={"project_id": project_id, "head_sha": head_sha, "state": state,
                     "findings": len(findings), "by_severity": by_sev, "comments_posted": posted,
                     "changed_files": len(changed_paths), "preexisting": preexisting,
+                    "behavior_impact": behavior_impact,
                     "ai_review": {k: v for k, v in (ai_result or {}).items() if k != "findings"} or None,
                     "ai_comments_posted": ai_posted, "linked_issues": issues},
             evidence=mr.get("web_url"),
@@ -550,7 +595,7 @@ class MRReviewer:
         )
         return {"status": "reviewed", "mr_iid": mr_iid, "head_sha": head_sha,
                 "check_state": state, "findings": len(findings), "comments_posted": posted,
-                "by_severity": by_sev, "preexisting": preexisting,
+                "by_severity": by_sev, "preexisting": preexisting, "behavior_impact": behavior_impact,
                 "ai_findings": len(ai_findings), "ai_comments_posted": ai_posted}
 
     def _run_ai_review(self, raw_changes, added_by_file, repo_dir, det_findings, path_ns, target_branch, title):
@@ -560,7 +605,7 @@ class MRReviewer:
             import centinela   # the shared provider cascade (data policy, redaction, cooldowns) lives there
             facts = repo_facts.load_repo_facts(self.instance.asset_name(path_ns, target_branch), repo_dir)["text"]
             return mr_ai_review.run_ai_review(raw_changes, added_by_file, repo_dir, det_findings,
-                                              ask=lambda p: centinela.call_ai_cascade(p, want_json=True),
+                                              ask=lambda p: _ask_in_context(centinela, p),
                                               repo_facts=facts, mr_title=title)
         except Exception:
             import logging

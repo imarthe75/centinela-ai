@@ -259,6 +259,28 @@ _health_cache = {"ts": 0.0, "data": None}
 _health_compute_lock = _threading.Lock()
 
 
+@router.get("/api/health/live")
+def health_live():
+    """Liveness: the process answers. Queries nothing (a probe that waits on the database or another service turns slowness into
+    container restarts; rules/common/observability.md). Use this one for the container health check."""
+    return {"status": "alive"}
+
+
+@router.get("/api/health/ready")
+def health_ready():
+    """Readiness: the database answers a trivial query. 503 (not 500) when it does not, so a client knows it can retry."""
+    from fastapi.responses import JSONResponse
+    from core import db_manager
+    try:
+        with db_manager.get_db_cursor() as cur:
+            cur.execute("SELECT 1")
+            cur.fetchone()
+        return {"status": "ready", "database": "ok"}
+    except Exception:
+        logging.getLogger(__name__).error("readiness check: database unavailable", exc_info=True)
+        return JSONResponse(status_code=503, content={"status": "not_ready", "database": "unavailable"})
+
+
 @router.get("/api/health")
 def get_system_health():
     import time

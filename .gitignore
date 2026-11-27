@@ -42,3 +42,4 @@ frontend/dist/
 frontend/audit_report.json
 .env.bak*
 .env.*.bak
+.agent/telemetry/

@@ -89,6 +89,21 @@ async def startup_event():
     except Exception as e:
         print(f"⚠️ [Centinela-Backend] ZAP container reap at startup failed: {e}")
 
+    # Report bundles (ZIPs with vulnerability reports) expire after 24 h. The sweep used to run only
+    # when a new bundle was requested, so the last one stayed on disk indefinitely.
+    asyncio.create_task(sweep_report_bundles())
+
+
+async def sweep_report_bundles(interval_seconds: int = 3600):
+    """Delete expired report bundles at startup and then every hour (core.group_reports.BUNDLE_TTL_HOURS)."""
+    from core.group_reports import cleanup_old_bundles
+    while True:
+        try:
+            await asyncio.to_thread(cleanup_old_bundles)
+        except Exception:
+            logging.getLogger(__name__).error("report bundle sweep failed", exc_info=True)
+        await asyncio.sleep(interval_seconds)
+
 # --- API routers (ADR-0008 #3) ---
 from api.routers.compliance import router as _router_compliance
 from api.routers.findings import router as _router_findings

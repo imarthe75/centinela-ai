@@ -12,7 +12,7 @@ Centinela-AI es la plataforma **Omni-XDR (Extended Detection and Response) & AI 
 | **ADR** (`DECISIONS/`) | El porqué de cada decisión y su estado real (0001–0009) | repositorio |
 | **Cobertura por marco** | OWASP/WSTG/WCAG/ISO/CMMI cubiertos vs. sin detector | `docs/COBERTURA_FRAMEWORKS.md`, `GET /api/coverage` |
 
-> Antes `/api/manual` servía el "Manual Técnico". Ese contenido es ahora el Glosario (`/api/glosario`); las rutas viejas `/api/manual/user` y `/api/manual/technical` siguen respondiendo.
+> `/api/manual` sirve el Manual de Uso y `/api/glosario` el Glosario; `/api/manual/user` y `/api/manual/technical` son alias de ambos.
 
 ---
 
@@ -29,7 +29,7 @@ Centinela-AI es la plataforma **Omni-XDR (Extended Detection and Response) & AI 
 - **Modelo de Control de Acceso basado en Roles (RBAC de 4 Niveles - NIST SP 800-53 AC-2/AC-3 / ISO 27001)**:
   - 🛡️ **`Admin` (Administrador de Seguridad)**: Acceso total al sistema, configuración de agentes, gestión de usuarios en Authentik e llaves Vault.
   - ⛔ **`Disabled`**: sin ningún grupo `Centinela *` en Authentik; no puede entrar (un usuario nuevo queda así hasta que un Admin le da rol).
-  - ⚠️ **Alcance real de la aplicación de roles:** la interfaz oculta a los no-Admin Usuarios, Configuración y Añadir Activo; la API **todavía no restringe por rol** y su autenticación está en modo `log`. Las descripciones siguientes son el modelo objetivo, no controles ya impuestos en el servidor.
+  - 🔐 **Aplicación de roles:** la interfaz oculta a los no-Admin Usuarios, Configuración y Añadir Activo, y la API impone el rol en el servidor (`API_AUTH_MODE=enforce`, `core/roles.py`): toda ruta de escritura no listada exige Admin. Además, un usuario puede quedar limitado a ciertos proyectos (alcance por proyecto).
   - ⚡ **`Analyst` (Analista SOC Nivel 1/2)**: Operación de incidentes, ejecución de parches SOAR y solicitudes de remediación con IA. Sin acceso a llaves Vault ni administración de usuarios.
   - 📋 **`Auditor` (Auditor de Ciberseguridad / QA)**: Acceso a reportes ejecutivos PDF, matrices de cumplimiento normativo y visibilidad de vulnerabilidades. Sin capacidad de ejecutar acciones remediadoras ni cambiar configuraciones.
   - 👁️ **`Viewer` (Visualizador / Ejecutivo)**: Acceso de solo lectura a los dashboards macro y métricas ejecutivas.
@@ -121,6 +121,8 @@ Centinela-AI integra un flujo **DevSecOps Bidireccional** con servidores GitLab 
    - **Parche asistido por IA**: para hallazgos que requieren entender el código (inyección, secretos hardcodeados, SSRF), la IA recibe el archivo/línea/fragmento real y devuelve un **diff unificado** (`fix_patch`), aplicado con `git apply` — nunca una reescritura libre del archivo completo.
    - En ambos casos, el contenido generado se valida antes de aplicarse: una respuesta de IA vaga o de relleno (p. ej. un script que solo dice "script provisto" sin contenido real) se rechaza y se reemplaza por un mensaje honesto de "sin corrección automática disponible", en vez de abrirse como un cambio falso.
 4. **Creación Automática de Merge Request (MR)**: Centinela genera una rama de remediación (`centinela-fix/*`) — nunca hace push directo a la rama por defecto — y somete un **Merge Request formal en GitLab** con la explicación técnica de la corrección y las referencias normativas asociadas.
+5. **Revisión de cada Merge Request** (`POST /api/gitlab/mr-webhook`, token obligatorio): Centinela analiza solo las líneas que agrega el MR, publica comentarios en línea y un resumen con el veredicto **APTO / APTO CON OBSERVACIONES / NO APTO** (cada hallazgo con nivel P0–P4), y fija el estado `centinela/security`. Lo que la rama destino ya tenía en ese archivo se comenta pero no bloquea. Configuración en `docs-public/manual-webhooks-gitlab.md`.
+6. **Pruebas funcionales y de CI** (centinela-smart-tests → `POST /api/ingest/smart-tests`, `/run`, `/ci`): corridas funcionales, JUnit, cobertura JaCoCo y puntaje de mutación (PIT/Stryker) con sus mutantes sobrevivientes, visibles en la sección *Pruebas funcionales*.
 
 ---
 
@@ -193,7 +195,7 @@ Cada motor cubre una capa distinta de la superficie de ataque. La columna `scan_
 | **Historial de secretos (propio)** | `secrets` | Secretos | Barrido semanal de todo el historial de Git por proyecto, agrupado por detector y archivo |
 
 > [!NOTE]
-> **Grafo de rutas de ataque AD — activo pero latente por diseño.** La consulta Cypher (ruta más corta de cualquier usuario a Domain Admins) es real y funciona contra **cualquier** dominio — antes estaba fijada al nombre ficticio `INTERNAL.LOCAL`, un bug real que habría hecho que nunca encontrara nada ni con datos reales cargados; corregido y verificado contra un grafo Neo4j sintético desechable. El grafo en sí no tiene datos de Active Directory todavía (requiere ejecutar SharpHound/AzureHound contra el dominio real, con credenciales que no están disponibles en este entorno). Se mantiene corriendo cada 10 minutos contra el grafo vacío — sin costo real — en vez de desactivarse, para que el día que haya un dominio real solo haga falta importar los datos, no re-verificar el código.
+> **Grafo de rutas de ataque AD — módulo apagado por omisión** (`MODULE_BLOODHOUND`, Neo4j en el perfil `xdr` de docker compose). La consulta Cypher (ruta más corta de cualquier usuario a Domain Admins) funciona contra cualquier dominio. No hay datos de Active Directory: requieren una recolección con SharpHound/AzureHound y credenciales de dominio que no están disponibles. Para usarlo: `MODULE_BLOODHOUND=on`, levantar el perfil `xdr` e importar los datos.
 
 ---
 
@@ -278,12 +280,16 @@ flowchart TB
 | `GET` | `/api/auth/status` | Contadores del modo de autenticación de la API (`log`/`enforce`). |
 | `GET` | `/api/incidents` | Incidentes correlacionados con línea de tiempo y MTTD/MTTC. |
 | `GET` | `/api/suppression-proposals` | Propuestas de supresión de la IA pendientes de revisión humana. |
-| `GET` | `/api/ai-tokens` | Consumo y pausas de los proveedores de IA. |
+| `GET` | `/api/health/live`, `/api/health/ready` | Vida (sin consultas; health check del contenedor) y preparación (base de datos; 503 si no responde). |
+| `GET` | `/api/ai-tokens` | Consumo y pausas de los proveedores de IA, y costo por tarea y por hallazgo (`by_purpose`). |
 | `GET` | `/api/health` | Estado real de cada motor y servicio del ecosistema, con evidencia verificable (no valores fijos). |
 | `GET` | `/api/wazuh/agent/{agent_id}/info` | Consulta en vivo OS, Kernel, hostname, versión y syscheck del agente desde Wazuh Manager. |
 | `POST` | `/api/wazuh/agent/{agent_id}/uninstall` | Desinstala el agente Wazuh vía Ansible en el host y remueve su registro en el Manager. |
 | `GET` | `/api/reports/executive` | Reporte ejecutivo PDF con Centinela Risk Score real, KEV, SLA y top-5 técnicas MITRE ATT&CK. |
 | `GET` | `/api/reports/coverage` | Reporte PDF de cobertura: qué motores corrieron sobre cada activo y con qué resultado. |
+| `GET` | `/api/reports/group/general` · `POST` `/api/reports/group/bundle` | Reporte general de un grupo y paquete ZIP (general + comparativo + PDF por activo), que se borra a las 24 h. |
+| `POST` | `/api/gitlab/mr-webhook` · `/api/gitlab/push-webhook` | Webhooks de GitLab (fail-closed con `GITLAB_WEBHOOK_TOKEN`): revisión de MR con veredicto y re-escaneo por push. |
+| `GET` | `/api/functional-tests/runs` · `/api/functional-tests/ci-reports` | Corridas funcionales y reportes de CI (pruebas, cobertura, mutación).
 
 ---
 

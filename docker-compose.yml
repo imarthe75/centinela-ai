@@ -59,6 +59,13 @@ services:
       dockerfile: Dockerfile.backend
     container_name: centinela-backend
     restart: always
+    # Liveness only (queries nothing): a probe on /api/health, which checks a dozen services, would turn slowness into "unhealthy".
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8000/api/health/live"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     networks:
     - aura-network
     env_file:

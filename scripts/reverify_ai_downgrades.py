@@ -30,6 +30,13 @@ from core import agent_ledger, ai_verification, db_manager, deduplication_engine
 OPEN = ("RESOLVED", "SUPPRESSED")
 
 
+
+def _ask_verification(engine, prompt, vuln_id):
+    """Second-opinion call for one finding, recorded as purpose `verification` with its vuln_id (ai_provider_usage)."""
+    from core.ai_call_context import ai_call_context
+    with ai_call_context("verification", vuln_id):
+        return engine.call_ai_cascade(prompt, want_json=True)
+
 def _rows(cur, verdicts, asset_like, limit=None, exclude_verified=False):
     cur.execute(f"""
         SELECT v.id, v.cve_id, v.severity, v.description, v.scan_engine, v.url_path, v.detected_at, v.business_impact,
@@ -92,7 +99,7 @@ def reverify_step(limit: int, asset_like: str, engine=None) -> Counter:
         result = ai_verification.verify_downgrade(
             vuln=r, proposed={"real_severity": r["real_severity"], "risk_verdict": r["risk_verdict"]},
             analysis={"evidence_refs": [], "business_impact": r["business_impact"], "developer_steps": r["developer_steps"]},
-            ask=lambda p: engine.call_ai_cascade(p, want_json=True), repo_dir=ctx.get("repo_dir"),
+            ask=lambda p, _id=r["id"]: _ask_verification(engine, p, _id), repo_dir=ctx.get("repo_dir"),
             code_block=ctx.get("enclosing_snippet", ""), callers=ctx.get("callers", []),
             exposure_block="" if is_repo else engine._infra_exposure_context(r), repo_facts=facts)
         outcomes[result["outcome"]] += 1

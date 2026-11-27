@@ -120,3 +120,19 @@ class TestScanChangedFiles(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestReviewVerdict(unittest.TestCase):
+    """Same verdict vocabulary as the agent kit reviewers (APTO / APTO CON OBSERVACIONES / NO APTO)."""
+
+    def test_verdicts(self):
+        from auditors.mr_review import review_verdict, decide_state
+        high = [{"severity": "HIGH"}]
+        self.assertEqual(review_verdict(high, decide_state(high)), "NO APTO")
+        med = [{"severity": "MEDIUM"}, {"severity": "LOW"}]
+        self.assertEqual(review_verdict(med, decide_state(med)), "APTO CON OBSERVACIONES")
+        low = [{"severity": "LOW"}]
+        self.assertEqual(review_verdict(low, decide_state(low)), "APTO")
+        self.assertEqual(review_verdict([], "success"), "APTO")
+        pre = [{"severity": "HIGH", "preexisting": True}, {"severity": "MEDIUM", "preexisting": True}]
+        self.assertEqual(review_verdict(pre, decide_state(pre)), "APTO")

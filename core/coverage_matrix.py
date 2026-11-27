@@ -404,6 +404,8 @@ RULE_MAP: List[Tuple[re.Pattern, Dict[str, List[str]]]] = [(re.compile(p), m) fo
     # organisation database standard and Starter conventions (2026-10-27): code/schema conformance, same ISO bucket as the rules above
     (r"^(SQL-PK-NOT-UUID|SQL-TIMESTAMP-WITHOUT-TIMEZONE|SQL-JSON-NOT-JSONB|SQL-FLOAT-FOR-MONEY|TRANSACTIONAL-ON-CONTROLLER|FIELD-INJECTION-AUTOWIRED|"
      r"JPA-OBJECT-ARRAY-RESULT|FRONTEND-HARDCODED-API-URL)$", _m(iso=["8.28"])),
+    # Starter "Módulo X" standard (2026-11-23): soft delete that stays consistent and can be restored
+    (r"^(SQL-SOFT-DELETE-NO-CHECK|JPA-SQLRESTRICTION-SOFT-DELETE)$", _m(iso=["8.28"])),
     # tables without the audit standard's canonical columns: the audit trail (8.15) cannot be kept for them
     (r"^SQL-TABLE-WITHOUT-AUDIT-COLUMNS$", _m(iso=["8.15", "8.28"])),
     # CORE/Starter business-rule catalogue (auditors/auditor_business_rules.py, 2026-10-28). WSTG only where the rule IS that test.

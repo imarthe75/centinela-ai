@@ -40,21 +40,110 @@ class GitLabScanModel(BaseModel):
     gitlab_url: Optional[str] = "http://192.0.2.14"
     token: Optional[str] = ""
     instance: Optional[str] = None
+    run_id: Optional[str] = None
+    resume_run_id: Optional[str] = None
 
 
-@router.post("/api/gitlab/scan")
+def _resolve_manifest_path(run_id: str) -> str:
+    """Resolve a validated `run_id` inside the configured scan manifest directory (prevents path traversal)."""
+    from core import scan_manifest
+    valid_id = scan_manifest._validate_run_id(run_id)
+    base = scan_manifest.default_manifest_dir().resolve()
+    candidate = (base / f"{valid_id}.json").resolve()
+    if candidate.parent != base:
+        raise ValueError("Invalid manifest path")
+    return str(candidate)
+
+
+@router.post(
+    "/api/gitlab/scan",
+    summary="Ejecutar o reanudar barrido completo de proyectos GitLab",
+    responses={
+        200: {"description": "Resumen del barrido ejecutado incluyendo `run_id` y `manifest_summary`."},
+        400: {"description": "Identificador de manifiesto inválido."},
+        404: {"description": "Manifiesto de reanudación no encontrado."},
+        500: {"description": "Error interno al ejecutar el barrido."},
+    },
+)
 def trigger_gitlab_scan(body: GitLabScanModel):
-    """Triggers automated discovery, cloning, and full-spectrum auditing of all GitLab projects."""
+    """Triggers automated discovery, cloning, and full-spectrum auditing of all GitLab projects.
+
+    Supports resuming a previous interrupted or partially failed run via `resume_run_id`.
+    """
     try:
         from auditors.gitlab_integration import GitLabIntegrator
-        if body.gitlab_url or body.instance:
-            res = GitLabIntegrator(gitlab_url=body.gitlab_url, token=body.token, instance=body.instance).scan_all_projects()
+        resume_path = None
+        if body.resume_run_id:
+            try:
+                resume_path = _resolve_manifest_path(body.resume_run_id)
+            except ValueError as ve:
+                raise HTTPException(status_code=400, detail=str(ve))
+            if not os.path.isfile(resume_path):
+                raise HTTPException(status_code=404, detail=f"Manifiesto '{body.resume_run_id}' no encontrado")
+
+        if body.gitlab_url or body.instance or resume_path or body.run_id:
+            res = GitLabIntegrator(
+                gitlab_url=body.gitlab_url,
+                token=body.token,
+                instance=body.instance,
+            ).scan_all_projects(run_id=body.run_id, resume_manifest=resume_path)
         else:
             from auditors.gitlab_integration import scan_all_instances
             res = scan_all_instances()  # no explicit target -> every configured instance
         return {"status": "success", "summary": res}
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logging.getLogger(__name__).error("trigger_gitlab_scan failed: %s", e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Error interno al ejecutar el barrido de GitLab")
+
+
+@router.get(
+    "/api/gitlab/scan-manifests/{run_id}",
+    summary="Consultar estado y objetivos pendientes de un manifiesto de barrido",
+    responses={
+        200: {"description": "Resumen del manifiesto y lista de objetivos pendientes de reanudación."},
+        400: {"description": "Identificador `run_id` inválido."},
+        404: {"description": "Manifiesto no encontrado."},
+    },
+)
+def get_gitlab_scan_manifest(run_id: str):
+    """Returns the persisted state, summary metrics, and pending targets for a fleet scan manifest."""
+    from core.scan_manifest import ScanManifest
+    try:
+        path = _resolve_manifest_path(run_id)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail=f"Manifiesto '{run_id}' no encontrado")
+    manifest = ScanManifest.load(path)
+    return {
+        "summary": manifest.summary(),
+        "pending_targets": manifest.pending_targets(),
+        "targets": manifest.data.get("targets", {}),
+    }
+
+
+@router.get(
+    "/api/gitlab/scan-manifests/compare/{older_run_id}/{newer_run_id}",
+    summary="Comparar dos corridas de barrido de flota GitLab",
+    responses={
+        200: {"description": "Diferencial por repositorio: mejoras, regresiones, recuperaciones y nuevos fallos."},
+        400: {"description": "Identificador inválido."},
+        404: {"description": "Uno o ambos manifiestos no existen."},
+    },
+)
+def compare_gitlab_scan_manifests(older_run_id: str, newer_run_id: str):
+    """Compares two persisted fleet scan manifests to detect regressions, improvements, and coverage deltas."""
+    from core.scan_manifest import ScanManifest, compare_manifests
+    try:
+        older_path = _resolve_manifest_path(older_run_id)
+        newer_path = _resolve_manifest_path(newer_run_id)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    if not os.path.isfile(older_path) or not os.path.isfile(newer_path):
+        raise HTTPException(status_code=404, detail="Uno o ambos manifiestos no fueron encontrados")
+    return compare_manifests(ScanManifest.load(older_path), ScanManifest.load(newer_path))
 
 
 

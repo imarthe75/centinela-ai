@@ -113,11 +113,33 @@ class TestFrontendRules(unittest.TestCase):
         self.assertEqual(ids("/r/src/app/x/tramite.service.ts", "return this.api.get(API_ENDPOINTS.TRAMITES.BASE);"), [])
 
 
+class TestSoftDeleteRestore(unittest.TestCase):
+    """Starter "Módulo X" standard (2026-11-23): soft delete that stays consistent and can be restored."""
+    SQL = ("CREATE TABLE IF NOT EXISTS public.ct_sedes ();\n"
+           "ALTER TABLE public.ct_sedes ADD COLUMN IF NOT EXISTS id uuid NOT NULL DEFAULT uuidv7();\n"
+           "ALTER TABLE public.ct_sedes ADD COLUMN IF NOT EXISTS activo boolean NOT NULL DEFAULT true;\n"
+           "ALTER TABLE public.ct_sedes ADD COLUMN IF NOT EXISTS borrado boolean NOT NULL DEFAULT false;\n"
+           "ALTER TABLE public.ct_sedes ADD CONSTRAINT pk_ct_sedes PRIMARY KEY (id);\n")
+
+    def test_soft_delete_without_check(self):
+        self.assertIn("SQL-SOFT-DELETE-NO-CHECK", ids("/r/m.sql", self.SQL))
+        ok = self.SQL + "ALTER TABLE public.ct_sedes ADD CONSTRAINT chk_activo_borrado CHECK (NOT (activo = true AND borrado = true));\n"
+        self.assertNotIn("SQL-SOFT-DELETE-NO-CHECK", ids("/r/m.sql", ok))
+        self.assertNotIn("SQL-SOFT-DELETE-NO-CHECK", ids("/r/m.sql", "CREATE TABLE t (id uuid PRIMARY KEY, activo boolean);"))
+
+    def test_sqlrestriction_on_borrado(self):
+        self.assertEqual(ids("/r/src/main/java/Sede.java", '@Entity\n@SQLRestriction("borrado = false")\npublic class Sede {}'),
+                         ["JPA-SQLRESTRICTION-SOFT-DELETE"])
+        self.assertEqual(ids("/r/src/main/java/Sede.java", '@Entity\n@Where(clause = "borrado = false")\npublic class Sede {}'),
+                         ["JPA-SQLRESTRICTION-SOFT-DELETE"])
+        self.assertEqual(ids("/r/src/main/java/Sede.java", '@Entity\n@SQLRestriction("tipo = 1")\npublic class Sede {}'), [])
+        self.assertEqual(ids("/r/src/main/java/Sede.java", '@Entity\npublic class Sede {}'), [])
+
 class TestRegistration(unittest.TestCase):
     NEW = ["SQL-PK-NOT-UUID", "SQL-TIMESTAMP-WITHOUT-TIMEZONE", "SQL-JSON-NOT-JSONB", "SQL-FLOAT-FOR-MONEY", "SQL-TABLE-WITHOUT-AUDIT-COLUMNS",
            "TRANSACTIONAL-ON-CONTROLLER", "FIELD-INJECTION-AUTOWIRED", "JPA-OBJECT-ARRAY-RESULT", "FRONTEND-HARDCODED-API-URL",
            "SPRING-JPA-DDL-AUTO-SCHEMA-CHANGE", "FRONTEND-OIDC-INSECURE-CONFIG"]
-    INFO_EXTRA = ["API-ENDPOINT-UNDOCUMENTED"]
+    INFO_EXTRA = ["API-ENDPOINT-UNDOCUMENTED", "SQL-SOFT-DELETE-NO-CHECK", "JPA-SQLRESTRICTION-SOFT-DELETE"]
 
     def test_every_new_rule_is_classified_in_the_coverage_matrix(self):
         self.assertEqual([r for r in self.NEW + self.INFO_EXTRA if classify_rule(r) is None], [])

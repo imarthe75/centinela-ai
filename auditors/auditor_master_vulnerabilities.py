@@ -3,6 +3,7 @@ Centinela Native Master Vulnerability Auditor (SAST & DevSecOps / IaC)
 Inspects codebases, APIs, Dockerfiles, and configurations for security flaws.
 """
 import os
+import time
 import re
 import ast
 from typing import List, Dict, Any
@@ -277,6 +278,39 @@ def mask_secret_values(text: str) -> str:
     text = _VENDOR_LIVE_KEY_RE.sub("****", text)
     return re.sub(r"([\"'])[^\"']{3,}\1", r"\1****\1", text)
 
+
+_JAVA_CLASS_INDEX: dict = {}
+
+def _superclass_declares_version(file_path: str, base: str, depth: int = 0) -> bool:
+    """True when `base` (a class in the same Java source tree as `file_path`) or one of its own ancestors there declares @Version.
+    Lets an entity inherit optimistic locking from a versioned base class without being reported. Unknown or external bases -> False
+    (the entity is still reported: no evidence of locking)."""
+    norm = file_path.replace("\\", "/")
+    k = norm.find("/src/main/java/")
+    if k < 0 or depth > 4:
+        return False
+    root = norm[:k + len("/src/main/java/")]
+    cached = _JAVA_CLASS_INDEX.get(root)
+    index = cached[1] if cached and time.monotonic() - cached[0] < 600 else None   # clones change between scans: rebuild after 10 min
+    if index is None:
+        index = {}
+        for d, _, fs in os.walk(root):
+            for f in fs:
+                if f.endswith(".java"):
+                    index.setdefault(f[:-5], os.path.join(d, f))
+        _JAVA_CLASS_INDEX[root] = (time.monotonic(), index)
+    path = index.get(base)
+    if not path:
+        return False
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as fh:
+            src = fh.read()
+    except OSError:
+        return False
+    if re.search(r'@Version\b', src):
+        return True
+    parent = re.search(r'\bclass\s+' + re.escape(base) + r'\b\s*(?:<[^>{]*>\s*)?extends\s+([\w.]+)', src)
+    return bool(parent) and _superclass_declares_version(path, parent.group(1).split(".")[-1], depth + 1)
 
 def scan_sast_code(file_path: str, content: str) -> List[Dict[str, Any]]:
     """Performs AST & Pattern SAST analysis on source code files."""
@@ -697,6 +731,9 @@ def scan_sast_code(file_path: str, content: str) -> List[Dict[str, Any]]:
             class_name, body = m.group(1), m.group(2)
             if "@Version" in body or "@MappedSuperclass" in m.group(0) or "abstract class" in m.group(0):
                 continue
+            ext = re.match(r'\s*(?:<[^>{]*>\s*)?extends\s+([\w.]+)', body)
+            if ext and _superclass_declares_version(file_path, ext.group(1).split(".")[-1]):
+                continue                                                # @Version inherited from a versioned base entity
             if not re.search(r'@Column\b|private\s+\w', body):
                 continue
             line_no = content[:m.start()].count("\n") + 1
