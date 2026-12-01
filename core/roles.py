@@ -26,7 +26,7 @@ SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 
 # Reads that expose platform administration (other people's accounts, credentials metadata, grants).
 ADMIN_READ_PREFIXES = ("/api/users", "/api/access-scopes", "/api/test-credentials")
-SELF_SERVICE = ("/api/users/me", "/api/access-scopes/me")
+SELF_SERVICE = ("/api/users/me", "/api/access-scopes/me", "/api/api-tokens")   # api-tokens: the handler caps the role and checks ownership
 
 # Writes everyone with a role may do: generating a report is a read of data already in scope.
 VIEWER_WRITE_PREFIXES = ("/api/reports/",)

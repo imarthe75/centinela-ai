@@ -153,3 +153,68 @@ class TestRegistration(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PersonalDataRulesTest(unittest.TestCase):
+    """Datos personales en esquemas (ADR-0026, core/personal_data.py): por nombre de columna, nunca valores."""
+    SQL = ("CREATE TABLE solicitante (id uuid PRIMARY KEY, curp varchar(18), nombre text, correo varchar(100), numero_tarjeta varchar(19),\n"
+           " tarjeta_token text, diagnostico text);\n"
+           "COMMENT ON COLUMN solicitante.curp IS 'Dato personal: CURP del solicitante';\n"
+           "CREATE TABLE ct_rol (id uuid primary key, nombre text, nombre_archivo text);\n")
+
+    def _found(self, sql=None, path="db/V1.sql"):
+        return {f["cve_id"]: f for f in scan_standards_rules(path, sql or self.SQL) if f["cve_id"].startswith("PII")}
+
+    def test_unclassified_columns_are_listed_and_the_declared_one_is_not(self):
+        d = self._found()["PII-COLUMN-UNCLASSIFIED"]["description"]
+        for col in ("solicitante.nombre", "solicitante.correo", "solicitante.numero_tarjeta", "solicitante.diagnostico (health, sensible)"):
+            self.assertIn(col, d)
+        self.assertNotIn("solicitante.curp", d, "su COMMENT ya lo clasifica")
+        self.assertNotIn("ct_rol", d, "un catálogo de roles no es una tabla de personas")
+
+    def test_card_number_in_text_is_flagged_but_a_token_column_is_not(self):
+        f = self._found()["PII-CARD-NUMBER-PLAINTEXT"]
+        self.assertEqual(f["severity"], "MEDIUM")
+        self.assertIn("numero_tarjeta", f["description"])
+        self.assertNotIn("tarjeta_token", f["description"])
+
+    def test_binary_column_is_not_flagged_as_plaintext(self):
+        self.assertNotIn("PII-CARD-NUMBER-PLAINTEXT", self._found("CREATE TABLE pago (id uuid PRIMARY KEY, numero_tarjeta bytea);"))
+
+    def test_non_sql_files_and_clean_schemas_produce_nothing(self):
+        self.assertEqual(self._found(path="src/App.java"), {})
+        self.assertEqual(self._found("CREATE TABLE ct_estado (id uuid PRIMARY KEY, clave text, descripcion text);"), {})
+
+
+class PersonalDataClassifierTest(unittest.TestCase):
+    def test_classification_rules(self):
+        from core.personal_data import classify_column, PII, NOT_PII, REVIEW
+        cases = [("solicitante", "CURP", PII, "government_id"), ("x", "correo_contacto", PII, "email_address"), ("x", "TelefonoCelular", PII, "phone_number"),
+                 ("persona", "fecha_nacimiento", PII, "date_of_birth"), ("beneficiario", "clabe_interbancaria", PII, "banking"),
+                 ("paciente", "diagnostico", PII, "health"), ("cliente", "nombre", PII, "person_name"), ("empleado", "salario", PII, "financial"),
+                 ("ct_rol", "nombre", REVIEW, None), ("documento", "nombre_archivo", NOT_PII, None), ("x", "email_enviado", REVIEW, None),
+                 ("x", "telefono_soporte", NOT_PII, None), ("x", "id", REVIEW, None),
+                 ("incidents", "fingerprint", REVIEW, None), ("x", "fingerprint_hash", REVIEW, None), ("x", "huella_dactilar", PII, "biometric")]
+        for table, col, status, cat in cases:
+            d = classify_column(table, col)
+            self.assertEqual((d.status, d.category), (status, cat), f"{table}.{col}")
+
+    def test_sensitive_categories_are_marked(self):
+        from core.personal_data import classify_column
+        self.assertTrue(classify_column("x", "religion").sensitive)
+        self.assertFalse(classify_column("x", "curp").sensitive)
+
+    def test_the_catalog_inventory_reads_metadata_only(self):
+        from core import db_manager
+        from core.personal_data import inventory_from_catalog
+        with db_manager.get_db_cursor() as cur:
+            cur.execute("DROP TABLE IF EXISTS public.zz_solicitante_inv")
+            cur.execute("CREATE TABLE public.zz_solicitante_inv (id uuid, curp text, estatus text)")
+            cur.execute("COMMENT ON COLUMN public.zz_solicitante_inv.curp IS 'Dato personal: CURP'")
+        try:
+            with db_manager.get_db_cursor() as cur:
+                inv = [r for r in inventory_from_catalog(cur) if r["table"] == "zz_solicitante_inv"]
+        finally:
+            with db_manager.get_db_cursor() as cur:
+                cur.execute("DROP TABLE IF EXISTS public.zz_solicitante_inv")
+        self.assertEqual([(r["column"], r["category"], r["declared"]) for r in inv], [("curp", "government_id", True)])

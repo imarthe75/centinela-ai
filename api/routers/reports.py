@@ -1485,3 +1485,48 @@ def find_sbom_component(name: str, version: Optional[str] = None):
     from auditors import sbom_export
     hits = [h for h in sbom_export.find_component(name, version) if access_scope.allows(h["asset"])]
     return {"component": name, "version": version, "matches": hits, "assets": len({h["asset"] for h in hits})}
+
+
+# ---------------------------------------------------------------------------------------------------- SARIF y OpenVEX (ADR-0026)
+_EXPORT_ROWS_SQL = """
+    SELECT v.cve_id, v.severity, v.real_severity, v.risk_verdict, v.description, v.url_path, v.fingerprint_hash, v.finding_category, v.status,
+           (SELECT s.reason FROM public.finding_suppressions s WHERE s.fingerprint_hash = v.fingerprint_hash ORDER BY s.created_at DESC LIMIT 1) AS suppression_reason,
+           EXISTS (SELECT 1 FROM public.finding_suppressions s WHERE s.fingerprint_hash = v.fingerprint_hash AND s.review_status = 'APPROVED') AS human_approved
+      FROM public.vulnerability_log v JOIN public.infra_inventory i ON i.id = v.asset_id
+     WHERE i.asset_name = %s AND v.status <> 'RESOLVED'{extra}
+     ORDER BY COALESCE(v.real_severity, v.severity), v.cve_id LIMIT 20000"""
+
+
+def _export_rows(asset_name: str, extra: str = ""):
+    with db_manager.get_db_cursor() as cur:
+        cur.execute(_EXPORT_ROWS_SQL.format(extra=extra), (asset_name,))
+        cols = [d[0] for d in cur.description]
+        return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+
+@router.get("/api/reports/sarif", summary="Hallazgos de un activo en SARIF 2.1.0",
+            description="Hallazgos abiertos y suprimidos del activo (los resueltos no salen) en SARIF 2.1.0, con severidad efectiva y la huella de "
+                        "Centinela como `partialFingerprints`. Hasta 5000 resultados (`properties.truncated` lo indica).",
+            responses={200: {"description": "Documento SARIF JSON"}, 403: {"description": "Activo fuera de su alcance"}})
+def download_sarif(asset_name: str):
+    from fastapi.responses import JSONResponse
+    from core import exports
+    if not access_scope.allows(asset_name):
+        raise HTTPException(status_code=403, detail="Activo fuera de su alcance")
+    doc = exports.sarif_for_asset(asset_name, _export_rows(asset_name))
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", asset_name)[:100]
+    return JSONResponse(doc, media_type="application/sarif+json", headers={"Content-Disposition": f'attachment; filename="{name}.sarif"'})
+
+
+@router.get("/api/reports/vex", summary="Declaraciones OpenVEX de las dependencias de un activo",
+            description="Una declaración por CVE y componente SCA del activo: `affected` con la actualización recomendada, o `not_affected` cuando una "
+                        "persona aprobó la supresión o (si `reviewed_only` es falso) cuando Centinela no encontró ningún import del paquete. "
+                        "Complementa al SBOM CycloneDX de `/api/reports/sbom`.",
+            responses={200: {"description": "Documento OpenVEX JSON"}, 403: {"description": "Activo fuera de su alcance"}})
+def download_vex(asset_name: str, reviewed_only: bool = False):
+    from fastapi.responses import JSONResponse
+    from core import exports
+    if not access_scope.allows(asset_name):
+        raise HTTPException(status_code=403, detail="Activo fuera de su alcance")
+    rows = _export_rows(asset_name, " AND v.scan_engine = 'sca-native'")
+    return JSONResponse(exports.openvex_for_asset(asset_name, rows, reviewed_only), media_type="application/json")

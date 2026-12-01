@@ -23,11 +23,16 @@ Added 2026-11-23 from the Starter "Módulo X" standard (soft delete that can be 
   SQL-SOFT-DELETE-NO-CHECK     table with `activo` + `borrado` and no CHECK that forbids both true at once (per file).
   JPA-SQLRESTRICTION-SOFT-DELETE  `@SQLRestriction`/`@Where` hiding `borrado` rows: duplicates against deleted rows and the restore
                                flow then need native `SELECT *`; filter in a Specification instead.
+Added 2026-11-30 (ADR-0026, idea del detector de PII de auto-ontology; core/personal_data.py, solo por nombre de columna, nunca valores):
+  PII-COLUMN-UNCLASSIFIED      (informativa) columnas con datos personales sin un COMMENT ON COLUMN que las clasifique (ISO 27001 5.34/5.12).
+  PII-CARD-NUMBER-PLAINTEXT    (vulnerabilidad) número de tarjeta en una columna de texto sin token/hash/cifrado en el nombre ni tipo binario (PCI DSS 3.5).
 Heuristics, and they say so in their description.
 """
 import os
 import re
 from typing import Any, Dict, List
+
+from core import personal_data
 
 try:
     import yaml
@@ -141,6 +146,43 @@ def _alters_for(clean: str, name: str) -> str:
     return "\n".join(out)
 
 
+_COL_SKIP = re.compile(r"^(constraint|primary|foreign|unique|check|like|exclude|period)\b", re.IGNORECASE)
+_COMMENT_COL = re.compile(r"COMMENT\s+ON\s+COLUMN\s+(?P<ref>[\w.\"]+)\s+IS\s+'(?P<text>(?:[^']|'')*)'", re.IGNORECASE)
+
+
+def _columns_of(body: str) -> List[tuple]:
+    """(nombre, tipo) de las columnas del cuerpo de un CREATE TABLE (separa por comas de primer nivel; omite restricciones)."""
+    inner = body.strip()[1:-1] if body.strip().startswith("(") else body
+    parts, depth, cur = [], 0, []
+    for ch in inner:
+        depth += (ch == "(") - (ch == ")")
+        if ch == "," and depth == 0:
+            parts.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    parts.append("".join(cur))
+    out = []
+    for p in parts:
+        p = p.strip()
+        if not p or _COL_SKIP.match(p):
+            continue
+        m = re.match(r'"?(?P<n>\w+)"?\s+(?P<t>[A-Za-z_]+(?:\s*\(\s*\d+(?:\s*,\s*\d+)?\s*\))?)', p)
+        if m:
+            out.append((m.group("n"), m.group("t")))
+    return out
+
+
+def _declared_columns(content: str) -> set:
+    """{(tabla, columna)} de los COMMENT ON COLUMN del archivo que ya clasifican el dato (core.personal_data.classification_declared)."""
+    out = set()
+    for m in _COMMENT_COL.finditer(content):
+        parts = [x.strip('"').lower() for x in m.group("ref").split(".")]
+        if len(parts) >= 2 and personal_data.classification_declared(m.group("text")):
+            out.add((parts[-2], parts[-1]))
+    return out
+
+
 def _sql(file_path, content, out):
     """Migration rules on .sql files. One finding per table for the missing primary key (existing rule); the conformance rules of the
     organisation database standard (UUID keys, timestamptz, jsonb, numeric money, audit columns) are aggregated per file so a schema dump
@@ -151,7 +193,9 @@ def _sql(file_path, content, out):
     clean = re.sub(r"--[^\n]*", lambda m: " " * len(m.group(0)), clean)
     lines = content.splitlines()
     agg = {"SQL-PK-NOT-UUID": [], "SQL-TIMESTAMP-WITHOUT-TIMEZONE": [], "SQL-JSON-NOT-JSONB": [], "SQL-FLOAT-FOR-MONEY": [],
-           "SQL-TABLE-WITHOUT-AUDIT-COLUMNS": [], "SQL-SOFT-DELETE-NO-CHECK": []}
+           "SQL-TABLE-WITHOUT-AUDIT-COLUMNS": [], "SQL-SOFT-DELETE-NO-CHECK": [], "PII-COLUMN-UNCLASSIFIED": []}
+    declared = _declared_columns(content)
+    unclassified: List[tuple] = []                                       # (line, "tabla.columna (categoría)")
     for m in _SQL_TABLE.finditer(clean):
         if m.group("mod").strip() or not m.group("rest").startswith("("):
             continue                                                     # temp tables, CREATE TABLE AS, partitions
@@ -189,6 +233,17 @@ def _sql(file_path, content, out):
             agg["SQL-JSON-NOT-JSONB"].append((line, name))
         if _MONEY_COL.search(cols):
             agg["SQL-FLOAT-FOR-MONEY"].append((line, name))
+        for col_name, col_type in _columns_of(body):
+            d = personal_data.classify_column(name, col_name)
+            if d.status != personal_data.PII:
+                continue
+            if (_short(name), col_name.lower()) not in declared and d.category != "credential":
+                agg["PII-COLUMN-UNCLASSIFIED"].append((line, f"{_short(name)}.{col_name} ({d.category}{', sensible' if d.sensitive else ''})"))
+            if d.category == "payment_card" and re.match(r"(?i)(var)?char|text|character", col_type) and not personal_data.looks_protected(col_name, col_type):
+                _add(out, "PII-CARD-NUMBER-PLAINTEXT", "MEDIUM", line, lines,
+                     f"La columna `{_short(name)}.{col_name}` ({col_type}) parece guardar un número de tarjeta en texto: sin tipo binario ni un nombre que indique "
+                     "token, hash o cifrado. PCI DSS 3.5 prohíbe guardar el PAN legible; guarda un token del procesador o cifra la columna "
+                     "(heurística por nombre: si ya guarda un token, nómbrala `*_token`).")
     texts = {
         "SQL-PK-NOT-UUID": ("LOW", "llave primaria entera/serial/IDENTITY en lugar de `uuid DEFAULT uuidv7()` (estándar de base de datos): "
                             "un id secuencial se puede adivinar y enumerar"),
@@ -197,6 +252,9 @@ def _sql(file_path, content, out):
         "SQL-FLOAT-FOR-MONEY": ("MEDIUM", "montos con `money`/`real`/`float`/`double precision`: el redondeo binario altera importes; usa `numeric(p,s)`"),
         "SQL-TABLE-WITHOUT-AUDIT-COLUMNS": ("LOW", "tablas sin las columnas canónicas del estándar de auditoría de base de datos (`ref`, `row_version`, `fecha_*`, "
                                             "`usuario_*`, `activo`, `borrado`): `audit_biu` no puede mantenerlas ni hay concurrencia optimista"),
+        "PII-COLUMN-UNCLASSIFIED": ("LOW", "columnas con datos personales sin un `COMMENT ON COLUMN` que las clasifique (ISO 27001 5.12/5.34; el estándar de datos pide "
+                                    "declarar si es dato personal o sensible, su base de uso y su retención). Detección por nombre de columna, sin leer valores; "
+                                    "si la clasificación vive en otro archivo o documento, este aviso no la ve"),
         "SQL-SOFT-DELETE-NO-CHECK": ("LOW", "`activo` y `borrado` sin la restricción `chk_activo_borrado` (`CHECK (NOT (activo AND borrado))`): un "
                                      "registro puede quedar borrado y activo a la vez y reaparecer en consultas que solo filtran por `activo`. "
                                      "Si la restricción se agrega en otra migración, este aviso no la ve"),
@@ -205,7 +263,8 @@ def _sql(file_path, content, out):
         if items:
             sev, what = texts[rule]
             names = ", ".join(f"`{n}`" for _, n in items[:10]) + (f" y {len(items) - 10} más" if len(items) > 10 else "")
-            _add(out, rule, sev, items[0][0], lines, f"{len(items)} tabla(s) con {what}: {names}.")
+            unit = "columna(s)" if rule.startswith("PII-") else "tabla(s)"
+            _add(out, rule, sev, items[0][0], lines, f"{len(items)} {unit} con {what}: {names}." if unit == "tabla(s)" else f"{len(items)} {unit}: {what}. Columnas: {names}.")
 
 
 def _config(file_path, content, lines, out):

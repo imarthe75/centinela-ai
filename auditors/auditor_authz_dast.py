@@ -45,6 +45,7 @@ Findings:
 """
 from __future__ import annotations
 from core import org_config
+from core.scan_outcome import ScanOutcome
 
 import fnmatch
 import json
@@ -218,7 +219,7 @@ def _classify(path: str, model: Optional[dict], static_flagged: set) -> str:
     return "unknown"
 
 
-def _req(session_token: str, base: str, ep: dict, allow_mut: bool):
+def _req(session_token: str, base: str, ep: dict, allow_mut: bool, outcome=None):
     url = base.rstrip("/") + "/" + ep["path"].lstrip("/")
     method = ep["method"]
     if method != "GET" and not allow_mut:
@@ -228,7 +229,9 @@ def _req(session_token: str, base: str, ep: dict, allow_mut: bool):
                                                    "Accept": "application/json"},
                              timeout=_TIMEOUT, verify=False, allow_redirects=False)
         return r
-    except Exception:
+    except Exception as exc:
+        if outcome is not None:
+            outcome.failed(f"{method} {ep['path']}", exc)     # the request itself failed (not a skipped mutating probe): a gap, not a fix
         return None
 
 
@@ -304,6 +307,7 @@ def run_authz_dast(asset_id: str, asset_name: str, base_url: str = None) -> List
     print(f"🔐 [Authz-DAST] {asset_name}: {len(eps)} endpoints × {len(roles)} roles "
           f"({[r['name'] for r in roles]}), base={base}")
 
+    outcome = ScanOutcome(_SCAN_ENGINE, asset_name)
     for ep in eps:
         cls = _classify(ep["path"], model, static_flagged)
         if ep.get("required_role") == "admin":
@@ -314,11 +318,11 @@ def run_authz_dast(asset_id: str, asset_name: str, base_url: str = None) -> List
         # baseline: does an admin actually get in? (skip if the endpoint is just broken)
         adm_ok = None
         if admins:
-            ra = _req(admins[0]["token"], base, ep, allow_mut)
+            ra = _req(admins[0]["token"], base, ep, allow_mut, outcome)
             adm_ok = ra is not None and ra.status_code in _OK
 
         for role in non_admin:
-            rr = _req(role["token"], base, ep, allow_mut)
+            rr = _req(role["token"], base, ep, allow_mut, outcome)
             if rr is None:
                 continue
             body = rr.text[:4000]
@@ -364,7 +368,7 @@ def run_authz_dast(asset_id: str, asset_name: str, base_url: str = None) -> List
                     if cand == orig:
                         continue
                     alt_path = ep["path"][:m.start(1)] + str(cand) + ep["path"][m.end(1):]
-                    ar = _req(role["token"], base, {"path": alt_path, "method": "GET"}, allow_mut)
+                    ar = _req(role["token"], base, {"path": alt_path, "method": "GET"}, allow_mut, outcome)
                     if ar is not None and ar.status_code in _OK and _looks_like_data(ar.text) \
                             and ar.text[:500] != base_body[:500]:
                         findings.append({
@@ -378,12 +382,12 @@ def run_authz_dast(asset_id: str, asset_name: str, base_url: str = None) -> List
                         break
             time.sleep(0.05)
 
-    _persist(findings, asset_id)
+    _persist(findings, asset_id, outcome)
     print(f"🔐 [Authz-DAST] {asset_name}: {len(findings)} authorization finding(s).")
     return findings
 
 
-def _persist(findings: List[dict], asset_id: Optional[str]) -> None:
+def _persist(findings: List[dict], asset_id: Optional[str], outcome=None) -> None:
     if asset_id is None or db_manager is None or deduplication_engine is None:
         return
     try:
@@ -396,7 +400,7 @@ def _persist(findings: List[dict], asset_id: Optional[str]) -> None:
                     cur, asset_id, it["cve_id"], it["severity"], it["description"],
                     _SCAN_ENGINE, url_path=loc, open_status="OPEN", preserve_status=True,
                 )
-            n = deduplication_engine.reconcile_resolved_findings(cur, asset_id, _SCAN_ENGINE, active)
+            n = deduplication_engine.reconcile_resolved_findings(cur, asset_id, _SCAN_ENGINE, active) if (outcome is None or outcome.may_reconcile()) else 0
             if n:
                 print(f"✅ [Authz-DAST] Reconciled {n} stale authz-dast finding(s) for asset {asset_id}.")
     except Exception as e:

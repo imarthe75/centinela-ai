@@ -91,6 +91,7 @@ Centinela-AI audita la superficie de persistencia y motores de consulta de los p
 - **Motores de Consulta Masiva (Query Engines)**: Trino / Presto DB (8080/8443) y Caching (Redis / Valkey 6379).
 - **Inyección de SQL & Trino Query Security**: Detección estática en código AST, ORMs y pruebas activas en tiempo de ejecución vía SQLMap/Nuclei.
 - **Cifrado TLS/SSL en Tránsito**: Inspección nativa del handshake TLS/SSL en todos los puertos de persistencia (`DB-NO-TLS-ENCRYPTION`).
+- **Datos personales en el esquema**: en las migraciones `.sql`, `PII-COLUMN-UNCLASSIFIED` (columna con dato personal sin `COMMENT ON COLUMN` que la clasifique) y `PII-CARD-NUMBER-PLAINTEXT` (número de tarjeta legible), por nombre de columna y sin leer valores; `scripts/pii_inventory.py` inventaría una base viva leyendo solo el catálogo.
 - **Cifrado TDE en Reposo (IaC / Nube)**: Verificación mediante Checkov y Prowler de cifrado de almacenamiento (`storage_encrypted=True`) y llaves KMS.
 
 ### 7. 📜 Mapeo de Estándares Maestros de Auditoría y Cumplimiento Normativo
@@ -280,7 +281,9 @@ flowchart TB
 | `GET` | `/api/auth/status` | Contadores del modo de autenticación de la API (`log`/`enforce`). |
 | `GET` | `/api/incidents` | Incidentes correlacionados con línea de tiempo y MTTD/MTTC. |
 | `GET` | `/api/suppression-proposals` | Propuestas de supresión de la IA pendientes de revisión humana. |
-| `GET` | `/api/health/live`, `/api/health/ready` | Vida (sin consultas; health check del contenedor) y preparación (base de datos; 503 si no responde). |
+| `GET` | `/api/health/live`, `/api/health/ready` | Vida (sin consultas; health check del contenedor) y preparación (base de datos **y** esquema en el head de Alembic; 503 si no). |
+| `POST` `GET` `DELETE` | `/api/api-tokens` · `/api/api-tokens/{id}` | Tokens de API por persona para scripts y agentes: se muestran una vez, actúan con tu rol (nunca mayor) y tu alcance, caducan (≤ 365 días) y se revocan al instante; un token no crea tokens. |
+| `GET` | `/api/reports/sarif?asset_name=` · `/api/reports/vex?asset_name=` | Hallazgos de un activo en SARIF 2.1.0 y declaraciones OpenVEX (afectado / no afectado) de sus dependencias; complementan el SBOM de `/api/reports/sbom`. |
 | `GET` | `/api/ai-tokens` | Consumo y pausas de los proveedores de IA, y costo por tarea y por hallazgo (`by_purpose`). |
 | `GET` | `/api/health` | Estado real de cada motor y servicio del ecosistema, con evidencia verificable (no valores fijos). |
 | `GET` | `/api/wazuh/agent/{agent_id}/info` | Consulta en vivo OS, Kernel, hostname, versión y syscheck del agente desde Wazuh Manager. |

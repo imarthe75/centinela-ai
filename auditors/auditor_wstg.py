@@ -46,6 +46,8 @@ from urllib.parse import urljoin, urlparse
 
 import requests
 
+from core.scan_outcome import ScanOutcome
+
 try:
     from core import db_manager, deduplication_engine
 except ImportError:
@@ -121,6 +123,7 @@ def audit_url_wstg(
     Returns the list of confirmed vulnerability finding dictionaries.
     """
     findings: List[Dict[str, Any]] = []
+    outcome = ScanOutcome(_SCAN_ENGINE, target_url)   # a probe that fails leaves a gap: absence of a finding is then not proof of a fix
     base_resp_for_content = None  # set by the transport block; reused by the page-content checks (no extra request)
     sess = session or requests.Session()
     sess.headers.update({"User-Agent": "Centinela-AI/3.0 WSTG-Auditor (+https://centinela.example.gob.mx)"})
@@ -290,6 +293,7 @@ def audit_url_wstg(
 
     except Exception as e:
         logger.error("Error evaluating base URL %s: %s", target_url, e, exc_info=True)
+        outcome.failed("base-url", e)
 
     # -------------------------------------------------------------------------
     # 4. WSTG-INPV-17: Host Header Injection Probe (Safe Non-Destructive Probe)
@@ -318,6 +322,7 @@ def audit_url_wstg(
             })
     except Exception as e:
         logger.error("Error evaluating host header injection on %s: %s", target_url, e, exc_info=True)
+        outcome.failed("host-header", e)
 
     # -------------------------------------------------------------------------
     # 5. WSTG-CONF-06: Dangerous HTTP Methods (CONNECT / TRACE Probe)
@@ -374,6 +379,7 @@ def audit_url_wstg(
                 break
     except Exception as e:
         logger.error("Error evaluating open redirect on %s: %s", target_url, e, exc_info=True)
+        outcome.failed("open-redirect", e)
 
     # -------------------------------------------------------------------------
     # 7. WSTG-ERRH-01: Improper Error Handling / Internal Component Leaks
@@ -416,6 +422,7 @@ def audit_url_wstg(
                 })
     except Exception as e:
         logger.error("Error evaluating improper error handling on %s: %s", target_url, e, exc_info=True)
+        outcome.failed("error-handling", e)
 
     # -------------------------------------------------------------------------
     # 8. WSTG-CLNT-07: Insecure CORS Origin Reflection & Credentials
@@ -439,6 +446,7 @@ def audit_url_wstg(
             })
     except Exception as e:
         logger.error("Error evaluating CORS on %s: %s", target_url, e, exc_info=True)
+        outcome.failed("cors", e)
 
     # -------------------------------------------------------------------------
     # 9. WSTG-CONF-04: Backup & Unreferenced Sensitive Files Probe (Deterministic)
@@ -460,6 +468,7 @@ def audit_url_wstg(
                 })
         except Exception as e:
             logger.debug("Sensitive file check on %s failed: %s", path, e)
+            outcome.failed("sensitive-file:" + path, e)
 
     # -------------------------------------------------------------------------
     # 10. WSTG-CONF-05: Debug & Metric Endpoints Exposure Probe
@@ -481,6 +490,7 @@ def audit_url_wstg(
                 })
         except Exception as e:
             logger.debug("Debug endpoint check on %s failed: %s", path, e)
+            outcome.failed("debug-endpoint:" + path, e)
 
     # -------------------------------------------------------------------------
     # 16-19. 2026-10-01: metafiles, cross-domain policy, page-content leakage, login-page caching.
@@ -500,6 +510,7 @@ def audit_url_wstg(
                 })
     except Exception as e:
         logger.debug("robots.txt check failed: %s", e)
+        outcome.failed("robots", e)
 
     for xml_path in ("/crossdomain.xml", "/clientaccesspolicy.xml"):
         try:  # WSTG-CONF-08
@@ -512,6 +523,7 @@ def audit_url_wstg(
                 })
         except Exception as e:
             logger.debug("%s check failed: %s", xml_path, e)
+            outcome.failed("xml:" + xml_path, e)
 
     if base_resp_for_content is not None and base_resp_for_content.status_code == 200 \
             and "html" in base_resp_for_content.headers.get("Content-Type", "text/html").lower():
@@ -572,14 +584,16 @@ def audit_url_wstg(
         pass
     except Exception as e:
         logger.debug("Default credential probe failed: %s", e)
+        outcome.failed("default-credentials", e)
 
     # Persist findings in database deduplicated
-    _persist_wstg_findings(findings, asset_id, origin=base_origin)
+    _persist_wstg_findings(findings, asset_id, origin=base_origin, outcome=outcome)
     logger.info("WSTG audit complete on %s: %d finding(s) detected.", target_url, len(findings))
     return findings
 
 
-def _persist_wstg_findings(findings: List[Dict[str, Any]], asset_id: Optional[str], origin: Optional[str] = None) -> None:
+def _persist_wstg_findings(findings: List[Dict[str, Any]], asset_id: Optional[str], origin: Optional[str] = None,
+                           outcome: Optional[ScanOutcome] = None) -> None:
     """Persists WSTG findings using the central deduplication engine."""
     if asset_id is None or db_manager is None or deduplication_engine is None:
         return
@@ -604,9 +618,11 @@ def _persist_wstg_findings(findings: List[Dict[str, Any]], asset_id: Optional[st
                 )
             # Scope to the origin actually scanned: one asset (SERVER/AppServer) is audited once
             # per web port, and each call only knows its own port's findings.
-            reconciled = deduplication_engine.reconcile_resolved_findings(
-                cur, asset_id, _SCAN_ENGINE, active_fingerprints, url_origin=origin
-            )
+            reconciled = 0
+            if outcome is None or outcome.may_reconcile():
+                reconciled = deduplication_engine.reconcile_resolved_findings(
+                    cur, asset_id, _SCAN_ENGINE, active_fingerprints, url_origin=origin
+                )
             if reconciled:
                 logger.info("Reconciled %d resolved WSTG finding(s) for asset %s.", reconciled, asset_id)
     except Exception as e:

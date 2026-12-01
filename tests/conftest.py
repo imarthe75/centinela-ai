@@ -78,6 +78,29 @@ def _api_auth_off(monkeypatch):
     monkeypatch.setenv("API_AUTH_MODE", "off")
 
 
+def pytest_terminal_summary(terminalreporter):
+    """Muestra cuántas pruebas se saltaron y por qué (ADR-0026). Un `skip` mal condicionado apaga una prueba en silencio y la suite sigue
+    en verde (lección de auto-ontology). Con CENTINELA_FAIL_ON_SKIP=1 (la CI) una corrida completa con saltadas distintas de las
+    permitidas en tests/expected_skips.json falla; una corrida parcial solo informa."""
+    import json
+    import os
+    skipped = terminalreporter.stats.get("skipped", [])
+    ran = sum(len(terminalreporter.stats.get(k, [])) for k in ("passed", "failed", "error"))
+    reasons = {}
+    for rep in skipped:
+        reason = rep.longrepr[2] if isinstance(rep.longrepr, tuple) else str(rep.longrepr)
+        reasons[reason] = reasons.get(reason, 0) + 1
+    terminalreporter.write_sep("-", f"saltadas: {len(skipped)} de {ran + len(skipped)}")
+    for reason, n in sorted(reasons.items(), key=lambda x: -x[1]):
+        terminalreporter.write_line(f"  {n} × {reason[:140]}")
+    if os.getenv("CENTINELA_FAIL_ON_SKIP") == "1" and ran + len(skipped) > 900:        # only a (nearly) full run is compared
+        allowed = json.loads(open(os.path.join(os.path.dirname(__file__), "expected_skips.json")).read())
+        extra = {r: n for r, n in reasons.items() if n > allowed.get("by_reason", {}).get(r, 0)}
+        if extra:
+            terminalreporter.write_line(f"FALLA: saltadas no previstas en tests/expected_skips.json: {extra}", red=True)
+            terminalreporter._session.exitstatus = 1
+
+
 # --- added by the public-release builder: tests that depend on what the sanitizing removes or rewrites ---
 _PUBLIC_RELEASE_SKIPS = {'tests/test_ai_data_policy.py::TestClassifier::test_internal_signals': 'la copia pública reescribe las IP privadas de los ejemplos a IP de documentación (192.0.2.x), que no son internas', 'tests/test_runtime_and_dependency_audits.py::TestDependencyProbe::test_findings_severity_by_profile_and_secret_free': 'la copia pública reescribe las IP privadas de los ejemplos a IP de documentación (192.0.2.x)', 'tests/test_api_auth.py::test_docs_routes_serve_the_right_documents': 'los manuales (docs-public) son internos y no forman parte de la copia pública', 'tests/test_cmmi_evidence.py::TestOrgCollectorsAgainstThisRepository::test_pad_manifests_are_valid_in_this_repo': 'los manifiestos del generador de entregables son internos y no forman parte de la copia pública', 'tests/test_preflight_and_checklist.py::TestChecklistEvidence::test_counts_are_split_and_use_effective_severity': 'el checklist 0A-4 vive en el generador de entregables, interno y fuera de la copia pública', 'tests/test_no_org_names.py::TestNoOrganisationNames::test_source_and_readme_do_not_name_the_organisation': 'el depurado reescribe el nombre buscado; el constructor de la copia pública aplica esa misma revisión a todo el árbol'}
 

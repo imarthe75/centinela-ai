@@ -24,6 +24,7 @@ import time
 from typing import Any, Dict, Optional
 
 import requests
+from core import api_tokens
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
@@ -193,6 +194,17 @@ class ApiAuthMiddleware(BaseHTTPMiddleware):
             token = auth[7:].strip()
             if _service_token_ok(token):
                 request.state.user = {"sub": "service-token"}
+            elif api_tokens.is_api_token(token):
+                from starlette.concurrency import run_in_threadpool
+                try:
+                    claims = await run_in_threadpool(api_tokens.authenticate, token)
+                except Exception:
+                    logger.error("could not validate an API token", exc_info=True)
+                    claims = None
+                if claims:
+                    request.state.user = claims
+                else:
+                    reason = "api token invalid, expired or revoked"
             else:
                 try:
                     from starlette.concurrency import run_in_threadpool

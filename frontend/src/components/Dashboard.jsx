@@ -26,6 +26,7 @@ import {
   X,
   UserCheck,
   Gauge,
+  KeyRound,
   FlaskConical,
 } from 'lucide-react'
 
@@ -33,6 +34,7 @@ import {
 import SupresionesView from './SupresionesView'
 import PruebasFuncionalesView from './PruebasFuncionalesView'
 import TokensIAView from './TokensIAView'
+import ApiTokensView from './ApiTokensView'
 import OverviewView from './dashboard/OverviewView'
 import SoarView from './dashboard/SoarView'
 import ThreatHuntingView from './dashboard/ThreatHuntingView'
@@ -229,7 +231,7 @@ export default function Dashboard() {
   // bounced administrators from /users and /settings to the dashboard (and kept doing so for as long as that call failed).
   const [roleChecked, setRoleChecked] = useState(false)
   const [roleError, setRoleError] = useState(null)
-  const KNOWN_VIEWS = ['dashboard', 'threat-hunting', 'itdr', 'inventory', 'soar', 'suppressions', 'functional-tests', 'ai-tokens', 'health', 'users', 'settings']
+  const KNOWN_VIEWS = ['dashboard', 'threat-hunting', 'itdr', 'inventory', 'soar', 'suppressions', 'functional-tests', 'ai-tokens', 'api-tokens', 'health', 'users', 'settings']
   const ADMIN_ONLY_VIEWS = ['users', 'settings']
   const adminViewPending = ADMIN_ONLY_VIEWS.includes(requestedView) && !roleChecked
   const currentView = KNOWN_VIEWS.includes(requestedView) && (adminViewPending || !(ADMIN_ONLY_VIEWS.includes(requestedView) && currentUserRole !== 'Admin'))
@@ -1343,6 +1345,12 @@ export default function Dashboard() {
             onClick={() => setCurrentView('ai-tokens')}
           />
           <NavItem 
+            icon={<KeyRound size={20} />} 
+            label="Tokens API" 
+            active={currentView === 'api-tokens'} 
+            onClick={() => setCurrentView('api-tokens')}
+          />
+          <NavItem 
             icon={<Activity size={20} />} 
             label="Salud del Sistema" 
             active={currentView === 'health'} 
@@ -1421,6 +1429,7 @@ export default function Dashboard() {
                currentView === 'suppressions' ? 'Supresiones IA' :
                currentView === 'functional-tests' ? 'Pruebas funcionales' :
                currentView === 'ai-tokens' ? 'Tokens IA' :
+               currentView === 'api-tokens' ? 'Tokens API' :
                currentView === 'health' ? 'Salud del Sistema' : currentView}
             </span>
           </div>
@@ -1501,6 +1510,10 @@ export default function Dashboard() {
 
           {currentView === 'ai-tokens' && (
             <TokensIAView />
+          )}
+
+          {currentView === 'api-tokens' && (
+            <ApiTokensView />
           )}
 
           {currentView === 'suppressions' && (

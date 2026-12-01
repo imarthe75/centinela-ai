@@ -17,9 +17,9 @@ from typing import Tuple
 REDACTED = "<REDACTED>"
 
 _KEY = r"(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|apikey|private[_-]?key|access[_-]?key|auth(?:orization)?(?![a-z])|credential[s]?|client[_-]?secret|bearer|salt|signing[_-]?key|jwt[_-]?secret)"
-# key = value  |  key: value  |  "key": "value"  |  KEY="value"   (key may be a dotted/underscored/camelCase name that CONTAINS the word)
+# key = value  |  key: value  |  "key": "value"  |  KEY="value"  (the closing quote is optional: a snippet cut mid-value still leaks the value)  (key may be a dotted/underscored/camelCase name that CONTAINS the word)
 _KV_RE = re.compile(
-    r"(?P<k>[\w.\-\[\]]*" + _KEY + r"[\w.\-\]]*[\"']?\s*[:=]\s*)(?P<q>[\"']?)(?P<v>\$\{[^}]*\}|\{\{[^}]*\}\}|<[^>\s]*>|[^\s\"',;)}\]]{4,})(?P=q)", re.IGNORECASE)
+    r"(?P<k>[\w.\-\[\]]*" + _KEY + r"[\w.\-\]]*[\"']?\s*[:=]\s*)(?P<q>[\"']?)(?P<v>\$\{[^}]*\}|\{\{[^}]*\}\}|<[^>\s]*>|[^\s\"',;)}\]]{4,})(?P=q)?", re.IGNORECASE)
 # values that are clearly not secrets (references, placeholders, empty-ish)
 _SAFE_VALUE_RE = re.compile(r"^(?:\$\{[^}]*\}|\{\{[^}]*\}\}|<[^>]*>|%[sd]|\*{3,}|x{4,}|changeme|true|false|null|none|undefined|string|String|\w+\(.*|process\.env\S*|os\.getenv\S*|System\.getenv\S*)$", re.IGNORECASE)
 
@@ -66,6 +66,8 @@ def redact_secrets(text: str) -> Tuple[str, int]:
 
     def url(m: "re.Match") -> str:
         nonlocal count
+        if m.group("v") == REDACTED:      # already redacted: redacting twice must change nothing and count nothing
+            return m.group(0)
         count += 1
         return f"{m.group('p')}{REDACTED}"
 

@@ -179,6 +179,8 @@ trampas de teclado exigen revisión humana. No los des por cumplidos solo porque
 | `SQL-JSON-NOT-JSONB` (inf.) | `jsonb` | postgres-audit |
 | `SQL-FLOAT-FOR-MONEY` (inf.) | Montos en `numeric(p,s)` | postgres-audit |
 | `SQL-SOFT-DELETE-NO-CHECK` (inf.) | `CONSTRAINT chk_activo_borrado CHECK (NOT (activo = true AND borrado = true))` en toda tabla con `activo` y `borrado`; único parcial `WHERE activo = true AND borrado = false` | database-liquibase-postgresql |
+| `PII-COLUMN-UNCLASSIFIED` (inf.) | `COMMENT ON COLUMN` en toda columna con datos personales: «Dato personal (categoría): finalidad, base de uso, retención»; sensibles marcados como tales | postgres-audit |
+| `PII-CARD-NUMBER-PLAINTEXT` | No guardes el número de tarjeta: guarda el token del procesador (`*_token`) o la columna cifrada (`bytea`) | postgres-audit |
 | `SQL-TABLE-WITHOUT-AUDIT-COLUMNS` (inf.) | Columnas del Estándar de auditoría y `auditoria.asignar_triggers('<esquema>.<tabla>')` | postgres-audit |
 | `DB-AUTH-TRUST` (CRÍTICA), `DB-AUTH-MD5`, `DB-AUTH-CLEARTEXT-PASSWORD` | `scram-sha-256` en `pg_hba.conf` para toda conexión | postgres-audit |
 | `DB-NO-TLS-ENCRYPTION`, `DB-TLS-BELOW-BASELINE` | TLS obligatorio (`ssl_min_protocol_version = 'TLSv1.3'`) | postgres-audit |

@@ -42,3 +42,31 @@ class HealthLiveReadyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReadySchemaTest(unittest.TestCase):
+    """La preparación exige que la base esté en el head de Alembic (core.schema_state)."""
+
+    def setUp(self):
+        self._p = mock.patch.dict("os.environ", {"API_SERVICE_TOKEN": "t" * 40, "API_AUTH_MODE": "enforce"})
+        self._p.start()
+        from main import app
+        self.c = TestClient(app)
+
+    def tearDown(self):
+        self._p.stop()
+
+    def test_ready_reports_the_revision(self):
+        r = self.c.get("/api/health/ready")
+        self.assertEqual((r.status_code, r.json()["schema"]), (200, "ok"))
+
+    def test_ready_is_503_when_the_database_is_behind_the_code(self):
+        with mock.patch("core.schema_state.code_heads", return_value=["9999"]):
+            r = self.c.get("/api/health/ready")
+        body = r.json()
+        self.assertEqual((r.status_code, body["status"], body["schema"]), (503, "not_ready", "mismatch"))
+        self.assertEqual(body["code_heads"], ["9999"])
+
+    def test_the_migration_history_has_a_single_head(self):
+        from core import schema_state
+        self.assertEqual(len(schema_state.code_heads()), 1, "dos heads: fusiónalos con `alembic merge`")

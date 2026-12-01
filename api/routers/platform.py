@@ -268,17 +268,23 @@ def health_live():
 
 @router.get("/api/health/ready")
 def health_ready():
-    """Readiness: the database answers a trivial query. 503 (not 500) when it does not, so a client knows it can retry."""
+    """Readiness: the database answers and its schema revision is the head the code expects (core.schema_state). 503 (not 500) when
+    either fails, so a client knows it can retry; the body says which."""
     from fastapi.responses import JSONResponse
-    from core import db_manager
+    from core import db_manager, schema_state
     try:
         with db_manager.get_db_cursor() as cur:
             cur.execute("SELECT 1")
             cur.fetchone()
-        return {"status": "ready", "database": "ok"}
+            schema = schema_state.schema_status(cur)
     except Exception:
         logging.getLogger(__name__).error("readiness check: database unavailable", exc_info=True)
         return JSONResponse(status_code=503, content={"status": "not_ready", "database": "unavailable"})
+    if not schema["ok"]:
+        logging.getLogger(__name__).error("readiness check: schema revision %s does not match the code head %s", schema["database"], schema["code"])
+        return JSONResponse(status_code=503, content={"status": "not_ready", "database": "ok", "schema": "mismatch",
+                                                      "database_revision": schema["database"], "code_heads": schema["code"]})
+    return {"status": "ready", "database": "ok", "schema": "ok", "revision": schema["database"]}
 
 
 @router.get("/api/health")

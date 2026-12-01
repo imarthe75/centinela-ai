@@ -42,3 +42,15 @@ def test_empty_and_clean_text_are_untouched():
     assert redact_secrets("") == ("", 0)
     clean = "public void guardar(UsuarioDto dto) { repo.save(dto.toEntity()); }"
     assert redact_secrets(clean) == (clean, 0)
+
+
+def test_a_value_cut_off_before_its_closing_quote_is_still_redacted():
+    """Un fragmento truncado deja la comilla sin cerrar; el valor no debe filtrarse por eso (hallado con los canarios, ADR-0026)."""
+    out = red('{"apiKey": "canary-cut-value-91ab')
+    assert "canary-cut-value-91ab" not in out and "apiKey" in out
+
+
+def test_redaction_is_idempotent():
+    once, n1 = redact_secrets("jdbc:postgresql://u:p4ssw0rd@192.0.2.15/db password=Sup3rS3cret!")
+    twice, n2 = redact_secrets(once)
+    assert (twice, n1, n2) == (once, 2, 0)

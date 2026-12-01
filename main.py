@@ -118,6 +118,7 @@ from api.routers.test_credentials import router as _router_test_credentials
 from api.routers.ingest import router as _router_ingest
 from api.routers.functional_tests import router as _router_functional_tests
 from api.routers.access import router as _router_access
+from api.routers.api_tokens import router as _router_api_tokens
 app.include_router(_router_compliance, dependencies=[Depends(access_scope.enforce_request_scope)])
 app.include_router(_router_findings, dependencies=[Depends(access_scope.enforce_request_scope)])
 app.include_router(_router_gitlab, dependencies=[Depends(access_scope.enforce_request_scope)])
@@ -131,6 +132,7 @@ app.include_router(_router_test_credentials, dependencies=[Depends(access_scope.
 app.include_router(_router_ingest, dependencies=[Depends(access_scope.enforce_request_scope)])
 app.include_router(_router_functional_tests, dependencies=[Depends(access_scope.enforce_request_scope)])
 app.include_router(_router_access, dependencies=[Depends(access_scope.enforce_request_scope)])
+app.include_router(_router_api_tokens, dependencies=[Depends(access_scope.enforce_request_scope)])
 
 # Backwards-compatible re-exports: tests and a few auditors import helpers from `main` (e.g. `from main import extract_clean_code`).
 import api.common as _api_common

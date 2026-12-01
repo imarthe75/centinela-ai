@@ -34,7 +34,7 @@ SCOPE_AWARE_PREFIXES = (
     "/api/preflight", "/api/checklist-evidence/", "/api/functional-tests/", "/api/quality-gates/check", "/api/vulnerability/",
 )
 NO_PROJECT_DATA = ("/api/health", "/api/manual", "/api/glosario", "/api/auth/status", "/api/config", "/api/llm/models", "/api/coverage",
-                   "/api/engines/status", "/api/users/me", "/api/access-scopes/me")
+                   "/api/engines/status", "/api/users/me", "/api/access-scopes/me", "/api/api-tokens")
 
 
 def default_policy() -> str:

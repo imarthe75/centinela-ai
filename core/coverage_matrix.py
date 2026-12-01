@@ -406,6 +406,9 @@ RULE_MAP: List[Tuple[re.Pattern, Dict[str, List[str]]]] = [(re.compile(p), m) fo
      r"JPA-OBJECT-ARRAY-RESULT|FRONTEND-HARDCODED-API-URL)$", _m(iso=["8.28"])),
     # Starter "Módulo X" standard (2026-11-23): soft delete that stays consistent and can be restored
     (r"^(SQL-SOFT-DELETE-NO-CHECK|JPA-SQLRESTRICTION-SOFT-DELETE)$", _m(iso=["8.28"])),
+    # personal data in schemas (ADR-0026, core/personal_data.py): classification of PII columns (ISO 5.12/5.34) and card numbers stored readable (8.11 masking)
+    (r"^PII-COLUMN-UNCLASSIFIED$", _m(iso=["5.12", "5.34"])),
+    (r"^PII-CARD-NUMBER-PLAINTEXT$", _m(top10=["A02"], asvs=["V6"], iso=["5.34", "8.11"])),
     # tables without the audit standard's canonical columns: the audit trail (8.15) cannot be kept for them
     (r"^SQL-TABLE-WITHOUT-AUDIT-COLUMNS$", _m(iso=["8.15", "8.28"])),
     # CORE/Starter business-rule catalogue (auditors/auditor_business_rules.py, 2026-10-28). WSTG only where the rule IS that test.

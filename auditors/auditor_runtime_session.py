@@ -23,6 +23,7 @@ from urllib.parse import urlparse
 from centinela_core import browser
 
 from core import db_manager, deduplication_engine as de, test_credentials as tc
+from core.scan_outcome import ScanOutcome
 
 logger = logging.getLogger(__name__)
 ENGINE = "runtime-session"
@@ -97,28 +98,31 @@ def run_runtime_session_audit(asset_name: str, asset_id: Optional[str], routes: 
         logger.info("runtime-session: %s has no profile with credentials or no login URL; nothing exercised", asset_name)
         return []
     findings: List[Dict[str, Any]] = []
+    outcome = ScanOutcome(ENGINE, asset_name)       # a profile whose worker failed was not exercised: its findings cannot be closed
     for r in roles:
         cfg = {"login_url": login_url, "username": r["username"], "password": r["password"], "routes": routes or ui.get("routes", []),
                "user_selector": ui.get("user_selector"), "pass_selector": ui.get("pass_selector"), "submit_selector": ui.get("submit_selector")}
         try:
             res = run_worker(cfg)
-        except Exception:
+        except Exception as exc:
             logger.error("runtime-session worker failed for %s / %s", asset_name, r.get("name"), exc_info=True)
+            outcome.failed(f"profile:{r.get('name', '?')}", exc)
             continue
         findings += findings_from_result(res, r.get("name", "?"), r.get("kind", "user"), login_url)
     if asset_id is not None:
-        _persist(findings, asset_id)
+        _persist(findings, asset_id, outcome)
     return findings
 
 
-def _persist(findings: List[Dict[str, Any]], asset_id: str) -> None:
+def _persist(findings: List[Dict[str, Any]], asset_id: str, outcome: Optional[ScanOutcome] = None) -> None:
     active = set()
     with db_manager.get_db_cursor() as cur:
         for f in findings:
             loc = f["url_path"]
             active.add(de.calculate_fingerprint(asset_id, f["cve_id"], loc))
             de.log_finding_deduplicated(cur, asset_id, f["cve_id"], f["severity"], f["description"], url_path=loc, scan_engine=ENGINE, preserve_status=True)
-        de.reconcile_resolved_findings(cur, asset_id, ENGINE, active)
+        if outcome is None or outcome.may_reconcile():
+            de.reconcile_resolved_findings(cur, asset_id, ENGINE, active)
 
 
 def run(asset_id: str, endpoint: str = ""):
