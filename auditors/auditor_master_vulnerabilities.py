@@ -629,7 +629,7 @@ def scan_sast_code(file_path: str, content: str) -> List[Dict[str, Any]]:
             for pattern, rule_id, severity, desc in frontend_patterns:
                 if re.search(pattern, line, re.IGNORECASE):
                     # ACCESSIBILITY-WCAG-MISSING-LABEL: this older regex only looks at the literal text inside <button>,
-                    # so PrimeNG's `label="..."`, `[label]`, aria-label(ledby) and title= -- which DO give the button an
+                    # so PrimeNG / OpenNG Optimus UI (@openng/optimus-ui) `label="..."`, `[label]`, aria-label(ledby) and title= -- which DO give the button an
                     # accessible name -- were flagged. Measured 2026-10-01: 461 of 1,504 open findings fleet-wide had
                     # one of those attributes on the very same line (false positives). Icon-only buttons with no name
                     # at all are still reported here and, more precisely, by the dedicated WCAG engine.

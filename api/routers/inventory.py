@@ -477,21 +477,20 @@ def ping_asset(asset_name: str):
             resolved_ip = clean_host
             try:
                 resolved_ip = socket.gethostbyname(clean_host)
-            except Exception:
-                pass
+            except socket.gaierror as dns_exc:
+                logging.getLogger("centinela.api.inventory").debug("DNS resolution failed for %s: %s", clean_host, dns_exc)
 
             # 2. Try TCP socket check across common application, DB & Git ports
             for p in [80, 443, 22, 8080, 8443, 5432, 3306, 1433, 1521, 445]:
                 try:
-                    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                    s.settimeout(1.2)
-                    s.connect((resolved_ip, p))
-                    s.close()
+                    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                        s.settimeout(1.2)
+                        s.connect((resolved_ip, p))
                     is_online = True
                     latency = round((time.time() - t0) * 1000, 1)
                     break
-                except Exception:
-                    pass
+                except OSError as sock_exc:
+                    logging.getLogger("centinela.api.inventory").debug("TCP probe %s:%s failed: %s", resolved_ip, p, sock_exc)
 
             # 3. HTTP/HTTPS GET fallback for web/GitLab/APIs
             if not is_online:
@@ -502,15 +501,16 @@ def ping_asset(asset_name: str):
                     if res.status_code < 500:
                         is_online = True
                         latency = round((time.time() - t_req) * 1000, 1)
-                except Exception:
+                except requests.RequestException as http_exc:
+                    logging.getLogger("centinela.api.inventory").debug("HTTP probe %s failed: %s", clean_host, http_exc)
                     try:
                         t_ping = time.time()
                         proc = subprocess.run(["ping", "-c", "1", "-W", "2", resolved_ip], capture_output=True, text=True)
                         if proc.returncode == 0:
                             is_online = True
                             latency = round((time.time() - t_ping) * 1000, 1)
-                    except Exception:
-                        pass
+                    except (OSError, subprocess.SubprocessError) as ping_exc:
+                        logging.getLogger("centinela.api.inventory").debug("ICMP ping %s failed: %s", resolved_ip, ping_exc)
 
             return {
                 "asset_name": asset_name,

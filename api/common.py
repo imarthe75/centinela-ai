@@ -35,8 +35,10 @@ import threading as _threading
 
 def get_vault_client():
     """Returns an authenticated hvac Vault client or None."""
-    vault_addr = os.getenv("VAULT_ADDR", "***REMOVED-SECRET***")
-    vault_token = os.getenv("VAULT_TOKEN", "")
+    vault_addr = os.getenv("VAULT_ADDR", "").strip()
+    vault_token = os.getenv("VAULT_TOKEN", "").strip()
+    if not vault_addr or not vault_token:
+        return None
     try:
         client = hvac.Client(url=vault_addr, token=vault_token)
         if client.is_authenticated():

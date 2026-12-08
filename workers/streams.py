@@ -66,7 +66,7 @@ def normalize_alert_priority(raw):
 # DB_CONFIG moved to db_manager.py
 
 VALKEY_CONFIG = {
-    "host": get_secret("VALKEY_HOST", "***REMOVED-SECRET***"),
+    "host": get_secret("VALKEY_HOST", "centinela-valkey"),
     "port": 6379,
     "db": 0
 }

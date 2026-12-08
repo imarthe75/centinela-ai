@@ -4,7 +4,7 @@ import ReactMarkdown from 'react-markdown'
 import { useAuth } from 'react-oidc-context'
 import { OFFLINE_ACCESS } from '../authConfig'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { useQuery, keepPreviousData } from '@tanstack/react-query'
+import { downloadReportBlob, useDashboardMetrics } from '../hooks/useDashboardMetrics'
 import {
   ShieldAlert,
   LayoutDashboard,
@@ -451,30 +451,8 @@ export default function Dashboard() {
     return () => { cancelled = true }
   }, [currentView, auth.isAuthenticated]);
 
-  // ADR-0008 #8: reports are fetched with axios (which sends the Authorization header) and handed to the browser as a Blob; plain
-  // window.location navigation cannot carry a bearer token and would be rejected once API auth is enforced.
-  const fetchReport = async (path, { openInTab = false } = {}) => {
-    try {
-      const res = await axios.get(`${API_BASE}${path}${path.includes('?') ? '&' : '?'}t=${Date.now()}`, { responseType: 'blob' })
-      const blob = new Blob([res.data], { type: res.headers['content-type'] || 'application/octet-stream' })
-      const url = URL.createObjectURL(blob)
-      if (openInTab) {
-        window.open(url, '_blank')
-      } else {
-        const m = /filename="?([^";]+)"?/.exec(res.headers['content-disposition'] || '')
-        const a = document.createElement('a')
-        a.href = url
-        a.download = m ? m[1] : 'reporte'
-        document.body.appendChild(a)
-        a.click()
-        a.remove()
-      }
-      setTimeout(() => URL.revokeObjectURL(url), 60000)
-    } catch (err) {
-      console.error('Error descargando reporte:', err)
-      alert('No se pudo descargar el reporte: ' + (err.response?.status === 401 ? 'sesión no válida, vuelve a iniciar sesión.' : (err.message || 'error')))
-    }
-  }
+  // ADR-0008 #8: reports are fetched with axios (which sends the Authorization header) and handed to the browser as a Blob.
+  const fetchReport = downloadReportBlob
 
   const handleDownloadReport = () => fetchReport('/reports/executive')
   const handleDownloadAssetReport = (assetName) => fetchReport(`/reports/asset/${encodeURIComponent(assetName)}?format=pdf`)
@@ -531,48 +509,11 @@ export default function Dashboard() {
   // ADR-0008 #2: polling is owned by TanStack Query. It never starts a round on top of one still in flight (the old hand-made guard existed
   // because overlapping rounds of ~12 heavy requests once piled up until the API answered 504s), pauses while the tab is hidden, and keeps
   // the previous data on screen while a filter change refetches. The views keep reading the same state setters, so none of them changed.
-  const POLL_MS = 20000
-  const fetchCore = async () => {
-    const remediationQuery = (() => {
-      const p = new URLSearchParams();
-      if (assetFilter) p.set('asset', assetFilter);
-      if (soarCategoryFilter && soarCategoryFilter !== 'ALL') p.set('category', soarCategoryFilter);
-      // Only ask for RESOLVED rows when the analyst explicitly wants the remediated/history view -- otherwise the queue (and the count
-      // the inventory card links into) stays "pending only" so the two never disagree.
-      if (soarStatusFilter === 'REMEDIADO') p.set('status_scope', 'all');
-      const q = p.toString();
-      return q ? `?${q}` : '';
-    })()
-    const [resStats, resVulns, resMap, resAlerts, resRisk, resInv, resRem] = await Promise.all([
-      axios.get(`${API_BASE}/stats/extended`),
-      axios.get(`${API_BASE}/stats`),
-      axios.get(`${API_BASE}/map`),
-      axios.get(`${API_BASE}/alerts/runtime`),
-      axios.get(`${API_BASE}/risk-distribution`),
-      axios.get(`${API_BASE}/inventory`),
-      axios.get(`${API_BASE}/remediation${remediationQuery}`),
-    ])
-    return { resStats, resVulns, resMap, resAlerts, resRisk, resInv, resRem }
-  }
-  const fetchSecondary = async () => {
-    const [resHealth, resDaily, resTops, resRoi, resCmmi, resIso, resCharts, resSeverityCat] = await Promise.all([
-      axios.get(`${API_BASE}/health`),
-      axios.get(`${API_BASE}/stats/daily-detections`),
-      axios.get(`${API_BASE}/stats/tops`),
-      axios.get(`${API_BASE}/stats/soar-roi`),
-      axios.get(`${API_BASE}/audit/cmmi-v3-report`),
-      axios.get(`${API_BASE}/audit/iso27001-report`),
-      axios.get(`${API_BASE}/stats/dashboard-charts`),
-      axios.get(`${API_BASE}/stats/severity-by-category`),
-    ])
-    return { resHealth, resDaily, resTops, resRoi, resCmmi, resIso, resCharts, resSeverityCat }
-  }
-  const coreQuery = useQuery({
-    queryKey: ['dashboard-core', assetFilter, soarCategoryFilter, soarStatusFilter],
-    queryFn: fetchCore, enabled: !!auth.isAuthenticated, refetchInterval: POLL_MS, placeholderData: keepPreviousData,
-  })
-  const secondaryQuery = useQuery({
-    queryKey: ['dashboard-secondary'], queryFn: fetchSecondary, enabled: !!auth.isAuthenticated, refetchInterval: POLL_MS,
+  const { coreQuery, secondaryQuery } = useDashboardMetrics({
+    isAuthenticated: auth.isAuthenticated,
+    assetFilter,
+    soarCategoryFilter,
+    soarStatusFilter,
   })
   useEffect(() => {
     const d = coreQuery.data

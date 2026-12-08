@@ -481,11 +481,12 @@ def get_remediation_history(asset: Optional[str] = None, category: Optional[str]
                                   status_scope: Optional[str] = "pending"):
     try:
         from core import deduplication_engine
+        from core.ssvc import evaluate_ssvc
         with db_manager.get_db_cursor(cursor_factory=RealDictCursor) as cur:
             query = """
                 SELECT v.id, r.script_path, r.executed_bool, r.approval_token, r.executed_at, r.can_automate, r.log_output,
                        v.cve_id, COALESCE(v.real_severity, v.severity) AS severity, v.severity AS raw_severity,
-                       v.risk_verdict, i.asset_name, i.asset_type,
+                       v.risk_verdict, i.asset_name, i.asset_type, i.criticality, v.scan_engine,
                        CASE WHEN i.asset_type = 'GitLab-Repo' THEN 'CODE' ELSE 'INFRA' END as asset_category,
                        v.finding_category,
                        v.executive_summary, v.business_impact, v.developer_steps, v.status,
@@ -631,6 +632,18 @@ def get_remediation_history(asset: Optional[str] = None, category: Optional[str]
                 if not r.get("risk_score") or float(r.get("risk_score") or 0) == 0:
                     cvss = 9.5 if str(sev).upper() == 'CRITICAL' else (7.5 if str(sev).upper() == 'HIGH' else (5.0 if str(sev).upper() == 'MEDIUM' else 2.5))
                     r["risk_score"] = deduplication_engine.calculate_centinela_risk_score(cvss, float(r.get("epss_score") or 0.0), bool(r.get("is_cisa_kev")))
+
+                ssvc = evaluate_ssvc(
+                    is_cisa_kev=bool(r.get("is_cisa_kev")),
+                    epss_score=float(r.get("epss_score") or 0.0),
+                    effective_severity=sev,
+                    cve_id=cve,
+                    scan_engine=r.get("scan_engine") or "",
+                    asset_criticality=r.get("criticality") or "medium",
+                    reachability_status=r.get("reachability_status") or "UNKNOWN",
+                )
+                r["ssvc_decision"] = ssvc["decision"]
+                r["ssvc_rationale"] = ssvc["rationale"]
 
             return results
     except Exception as e:
@@ -1252,5 +1265,73 @@ def get_soar_roi():
                     "manual_resolved": comparison["manual"] or 0
                 }
             }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get(
+    "/api/findings/groups",
+    summary="Agrupación cross-engine de hallazgos (Finding Groups)",
+    description="Agrupa en lectura hallazgos abiertos equivalentes detectados por múltiples motores "
+                "(por activo, archivo, ventana de 5 líneas y familia canónica o CVE), priorizados con "
+                "el árbol determinista SSVC. Respeta el alcance por proyecto (ADR-0019).",
+    responses={
+        200: {"description": "Lista de Finding Groups priorizados y conteo de duplicados colapsados"},
+        403: {"description": "Activo fuera de su alcance"},
+    },
+)
+def get_finding_groups(
+    asset: Optional[str] = None,
+    category: Optional[str] = "VULNERABILITY",
+    only_duplicates: bool = False,
+):
+    from core.finding_groups import group_findings
+
+    if asset and not access_scope.allows(asset):
+        raise HTTPException(status_code=403, detail="Activo fuera de su alcance")
+
+    try:
+        with db_manager.get_db_cursor(cursor_factory=RealDictCursor) as cur:
+            query = """
+                SELECT v.id, v.asset_id, i.asset_name, i.criticality,
+                       v.cve_id, v.severity, COALESCE(v.real_severity, v.severity) AS real_severity,
+                       v.scan_engine, v.url_path, v.description,
+                       COALESCE(v.is_cisa_kev, FALSE) AS is_cisa_kev,
+                       COALESCE(v.epss_score, 0.0) AS epss_score,
+                       COALESCE(v.reachability_status, 'UNKNOWN') AS reachability_status,
+                       v.status
+                FROM public.vulnerability_log v
+                JOIN public.infra_inventory i ON v.asset_id = i.id
+                WHERE v.status NOT IN ('RESOLVED', 'SUPPRESSED')
+                  AND UPPER(v.cve_id) NOT LIKE 'CTI-IOC-MATCH%%'
+                  AND UPPER(v.cve_id) NOT LIKE 'BLOODHOUND-PATH%%'
+                  AND UPPER(v.cve_id) NOT IN ('HOST-CONTAINMENT-REQUEST', 'SCAN-AUDIT', 'HEURISTIC-SECURITY-DEBT', 'CIS-BENCHMARK-AUDIT')
+            """
+            params: List[Any] = []
+            if asset:
+                query += " AND i.asset_name ILIKE %s"
+                params.append(f"%{asset}%")
+            if category and category.upper() in ("VULNERABILITY", "COMPLIANCE", "INFORMATIONAL"):
+                query += " AND v.finding_category = %s"
+                params.append(category.upper())
+            scope_sql, scope_params = access_scope.sql_filter("i.asset_name")
+            query += scope_sql
+            params += scope_params
+            query += " ORDER BY v.id DESC NULLS LAST LIMIT 5000"
+            cur.execute(query, params)
+            rows = cur.fetchall()
+
+        groups = group_findings(rows)
+        if only_duplicates:
+            groups = [g for g in groups if g["duplicate_count"] > 1]
+        collapsed = sum(max(0, g["duplicate_count"] - 1) for g in groups)
+        return {
+            "total_findings": len(rows),
+            "total_groups": len(groups),
+            "collapsed_duplicates": collapsed,
+            "groups": groups,
+        }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

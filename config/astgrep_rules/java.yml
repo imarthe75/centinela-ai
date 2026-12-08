@@ -1,0 +1,32 @@
+id: CODE-INJECTION-EVAL::java
+language: java
+rule:
+  any:
+    - pattern: $R.eval($X)
+    - pattern: $R.eval($X, $$$REST)
+constraints:
+  X:
+    not:
+      kind: string_literal
+---
+id: SQL-INJECTION-CONCAT::java
+language: java
+rule:
+  any:
+    - pattern: $C.$M($Q)
+    - pattern: $C.$M($Q, $$$REST)
+constraints:
+  M:
+    regex: '^(execute|executeQuery|executeUpdate|prepareStatement|prepareCall|createQuery|createNativeQuery|addBatch)$'
+  Q:
+    kind: binary_expression
+---
+id: WEAK-CRYPTOGRAPHY::java
+language: java
+rule:
+  any:
+    - pattern: MessageDigest.getInstance($ALG)
+    - pattern: Cipher.getInstance($ALG)
+constraints:
+  ALG:
+    regex: '^"(MD5|SHA-?1|AES|AES/ECB/.*|DES(/.*)?|DESede(/.*)?|RC4|Blowfish(/.*)?)"$'

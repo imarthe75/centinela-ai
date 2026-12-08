@@ -3,7 +3,6 @@ uvicorn
 pydantic
 psycopg2-binary
 redis
-flask-cors
 hvac
 passlib
 google-genai

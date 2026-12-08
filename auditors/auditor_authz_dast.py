@@ -418,8 +418,8 @@ def run(asset_id: str, endpoint: str = None):
                 cur.execute("SELECT asset_name FROM infra_inventory WHERE id=%s", (asset_id,))
                 row = cur.fetchone()
                 name = row[0] if row else None
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"⚠️ [authz-dast] Could not lookup asset_name for {asset_id}: {exc}")
     return run_authz_dast(asset_id, name or f"asset-{asset_id}", base_url=endpoint)
 
 

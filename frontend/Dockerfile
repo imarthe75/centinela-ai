@@ -2,7 +2,7 @@
 FROM node:26-slim AS dev
 WORKDIR /app
 COPY package*.json ./
-RUN npm install --legacy-peer-deps
+RUN npm ci --legacy-peer-deps
 COPY . .
 RUN useradd -m -u 10001 appuser && chown -R appuser:appuser /app
 USER appuser
@@ -13,7 +13,7 @@ CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
 FROM node:26-slim AS build
 WORKDIR /app
 COPY package*.json ./
-RUN npm install --legacy-peer-deps
+RUN npm ci --legacy-peer-deps
 COPY . .
 ARG VITE_AUTH_URL
 ARG VITE_AUTH_APP_SLUG

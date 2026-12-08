@@ -488,7 +488,7 @@ def log_finding_deduplicated(cur, asset_id: str, cve_id: str, severity: str, des
 
 
 def reconcile_resolved_findings(cur, asset_id: str, scan_engine: str, active_fingerprints: "set[str]",
-                                url_origin: Optional[str] = None) -> int:
+                                url_origin: Optional[str] = None, outcome=None) -> int:
     """
     Marks RESOLVED any currently OPEN/NEW/CORRELATED/REOPENED finding for this
     (asset_id, scan_engine) whose fingerprint was NOT reproduced by the fresh scan that just
@@ -515,7 +515,13 @@ def reconcile_resolved_findings(cur, asset_id: str, scan_engine: str, active_fin
     origin or lives under it. Required by any engine that scans ONE asset in several independent calls (one
     per web port): without it, the call for port 8080 saw none of port 80's findings in its active set and
     marked them all RESOLVED, so a server's findings flapped open/resolved on every cycle (2026-09-23).
+
+    `outcome` (optional `core.scan_outcome.ScanOutcome`): when provided, if any probe failed
+    (`not outcome.may_reconcile()`), reconciliation is aborted and 0 is returned so unverified
+    probes never close real open findings.
     """
+    if outcome is not None and not outcome.may_reconcile():
+        return 0
     sql = """
         SELECT id, fingerprint_hash FROM public.vulnerability_log
         WHERE asset_id = %s AND scan_engine = %s

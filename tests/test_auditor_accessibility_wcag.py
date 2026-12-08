@@ -45,10 +45,16 @@ class TestWCAGAccessibilityAudit(unittest.TestCase):
 
     def test_primeng_label_attribute_not_flagged(self):
         # Real false positive found and fixed live against proyecto-k's frontend (301 real pButton
-        # occurrences in that one repo): PrimeNG's `label=` attribute renders as the button's
-        # visible/accessible text -- must not be flagged as empty.
+        # occurrences in that one repo): PrimeNG / OpenNG Optimus UI `label=` attribute renders
+        # as the button's visible/accessible text -- must not be flagged as empty.
         findings = audit_wcag_accessibility("page.html", '<button pButton label="Guardar" (click)="save()"></button>')
         self.assertFalse(any(f["cve_id"] == "WCAG-2.4.4-EMPTY-INTERACTIVE-ELEMENT" for f in findings))
+
+    def test_openng_optimus_vendored_css_ignored(self):
+        from auditors.auditor_accessibility_wcag import audit_wcag_extended
+        css = "button:focus { outline: none; }"
+        self.assertEqual(audit_wcag_extended("src/assets/openng/aura.css", css), [])
+        self.assertEqual(audit_wcag_extended("src/assets/optimus-ui/theme.css", css), [])
 
     def test_thymeleaf_th_text_not_flagged(self):
         # Real false positive found and fixed live against the proyecto-k backend's email templates:

@@ -1,5 +1,6 @@
 from core import org_config
 import time
+import logging
 import psycopg2
 from psycopg2.extras import RealDictCursor
 import subprocess
@@ -13,6 +14,16 @@ import hvac
 # Configuration for Ansible-based remediation
 ANSIBLE_INVENTORY = "/app/inventory.ini"
 ANSIBLE_PLAYBOOK = "/app/remediation/playbooks/remediate_wildfly.yml"
+logger = logging.getLogger("centinela.sentinel")
+
+
+def _vault_client():
+    vault_addr = os.getenv("VAULT_ADDR", "").strip()
+    vault_token = os.getenv("VAULT_TOKEN", "").strip()
+    if not vault_addr or not vault_token:
+        return None
+    return hvac.Client(url=vault_addr, token=vault_token)
+
 
 def get_sudo_password(asset_name: str) -> str:
     """
@@ -20,11 +31,9 @@ def get_sudo_password(asset_name: str) -> str:
     Path: secret/<namespace>/ansible/{asset_name}
     Falls back to ANSIBLE_BECOME_PASS env var if Vault is unavailable.
     """
-    vault_addr = os.getenv("VAULT_ADDR", "***REMOVED-SECRET***")
-    vault_token = os.getenv("VAULT_TOKEN", "")
     try:
-        client = hvac.Client(url=vault_addr, token=vault_token)
-        if not client.is_authenticated():
+        client = _vault_client()
+        if not client or not client.is_authenticated():
             print(f"⚠️ [Aura-Sentinel] Vault not authenticated. Using env fallback for {asset_name}.")
             return os.getenv("ANSIBLE_BECOME_PASS", "")
         
@@ -35,19 +44,16 @@ def get_sudo_password(asset_name: str) -> str:
                 mount_point="secret"
             )
             password = result["data"]["data"].get("sudo_password", "")
-        except Exception:
+        except Exception as v2_exc:
+            logger.debug("Vault KV v2 ansible secret lookup failed for %s: %s", asset_name, v2_exc)
             try:
                 result = client.secrets.kv.v1.read_secret(
                     path=org_config.vault_path("ansible", asset_name),
                     mount_point="secret"
                 )
                 password = result["data"].get("sudo_password", "")
-            except Exception:
-                # Not printed here -- the net outcome (found vs. not found) is already
-                # reported unconditionally right below (line ~48-50), so a silent v1 fallback
-                # failure on top of an already-failed v2 attempt doesn't hide anything; most
-                # assets legitimately only have a v2 secret, so this is the routine path.
-                pass
+            except Exception as v1_exc:
+                logger.debug("Vault KV v1 ansible secret lookup failed for %s: %s", asset_name, v1_exc)
 
         if password:
             print(f"🔒 [Aura-Sentinel] Sudo credential for '{asset_name}' loaded from Vault.")
@@ -63,11 +69,9 @@ def get_ansible_user(asset_name: str) -> str:
     """
     Reads the ansible_user for an asset from Vault, or falls back to ANSIBLE_REMOTE_USER env var.
     """
-    vault_addr = os.getenv("VAULT_ADDR", "***REMOVED-SECRET***")
-    vault_token = os.getenv("VAULT_TOKEN", "")
     try:
-        client = hvac.Client(url=vault_addr, token=vault_token)
-        if client.is_authenticated():
+        client = _vault_client()
+        if client and client.is_authenticated():
             try:
                 result = client.secrets.kv.v2.read_secret_version(
                     path=org_config.vault_path("ansible", asset_name),
@@ -100,11 +104,9 @@ def get_ssh_private_key(asset_name: str) -> str:
     in main.py). Returns "" if none is stored — assets without a Vault-stored key fall back to
     password auth.
     """
-    vault_addr = os.getenv("VAULT_ADDR", "***REMOVED-SECRET***")
-    vault_token = os.getenv("VAULT_TOKEN", "")
     try:
-        client = hvac.Client(url=vault_addr, token=vault_token)
-        if not client.is_authenticated():
+        client = _vault_client()
+        if not client or not client.is_authenticated():
             return ""
         try:
             result = client.secrets.kv.v2.read_secret_version(
@@ -112,16 +114,19 @@ def get_ssh_private_key(asset_name: str) -> str:
                 mount_point="secret"
             )
             return result["data"]["data"].get("ssh_private_key", "")
-        except Exception:
+        except Exception as v2_exc:
+            logger.debug("Vault KV v2 ssh key lookup failed for %s: %s", asset_name, v2_exc)
             try:
                 result = client.secrets.kv.v1.read_secret(
                     path=org_config.vault_path("ansible", asset_name),
                     mount_point="secret"
                 )
                 return result["data"].get("ssh_private_key", "")
-            except Exception:
+            except Exception as v1_exc:
+                logger.debug("Vault KV v1 ssh key lookup failed for %s: %s", asset_name, v1_exc)
                 return ""
-    except Exception:
+    except Exception as exc:
+        logger.warning("Vault error reading ssh key for %s: %s", asset_name, exc, exc_info=True)
         return ""
 
 def ansible_remediate(ip, cve_id, asset_name=""):

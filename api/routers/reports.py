@@ -1487,6 +1487,23 @@ def find_sbom_component(name: str, version: Optional[str] = None):
     return {"component": name, "version": version, "matches": hits, "assets": len({h["asset"] for h in hits})}
 
 
+@router.get(
+    "/api/reports/sbom/monitor",
+    summary="Monitor continuo sobre SBOMs almacenados",
+    description="Evalúa los documentos CycloneDX guardados en `data/sboms/` contra políticas de licencias "
+                "y opcionalmente consulta OSV + KEV/EPSS en vivo (`online=true`). Respeta el alcance por proyecto (ADR-0019).",
+    responses={
+        200: {"description": "Resumen por activo de violaciones de licencia y vulnerabilidades detectadas"},
+        403: {"description": "Activo fuera de su alcance"},
+    },
+)
+def monitor_stored_sboms(asset_name: Optional[str] = None, online: bool = False):
+    from core import sbom_monitor
+    if asset_name and not access_scope.allows(asset_name):
+        raise HTTPException(status_code=403, detail="Activo fuera de su alcance")
+    return sbom_monitor.monitor_sboms(asset_name=asset_name, online=online, allows_fn=access_scope.allows)
+
+
 # ---------------------------------------------------------------------------------------------------- SARIF y OpenVEX (ADR-0026)
 _EXPORT_ROWS_SQL = """
     SELECT v.cve_id, v.severity, v.real_severity, v.risk_verdict, v.description, v.url_path, v.fingerprint_hash, v.finding_category, v.status,

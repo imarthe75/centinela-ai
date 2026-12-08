@@ -5,9 +5,13 @@ Parses package manifests (requirements.txt, package.json) to detect vulnerable d
 import os
 import json
 import re
+import threading
 import requests
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Optional, Tuple
 from core import db_manager
+from core.scan_outcome import ScanOutcome
+
+_active_outcome_tls = threading.local()
 
 OSV_API_BASE = "https://api.osv.dev/v1"
 OSV_TIMEOUT = 15
@@ -301,7 +305,11 @@ def _findings_from_osv(deps_with_lines: Dict[str, Tuple[str, int]], ecosystem: s
 
     if osv_results is None:
         # OSV unreachable -- fall back to the static table for every dependency so a network
-        # outage degrades coverage instead of eliminating it.
+        # outage degrades coverage instead of eliminating it, and record the probe failure so
+        # prior OSV-derived findings are not prematurely reconciled as RESOLVED.
+        active_outcome = getattr(_active_outcome_tls, "outcome", None)
+        if active_outcome is not None:
+            active_outcome.failed(f"osv:{ecosystem}:{manifest}", ConnectionError("OSV.dev unreachable"))
         for name, (version, idx) in deps_with_lines.items():
             findings.extend(_static_fallback_findings(name, version, idx, file_path, manifest))
         return findings
@@ -545,28 +553,33 @@ def check_reachability(target_dir: str, package: str, manifest: str) -> str:
 def run_sca_audit(target_dir: str = "/app", asset_id: str = None) -> List[Dict[str, Any]]:
     """Scans target directory for package manifests and audits open-source dependencies."""
     all_findings = []
+    outcome = ScanOutcome("sca-native", target_dir)
+    _active_outcome_tls.outcome = outcome
+    try:
+        for root, _, files in os.walk(target_dir):
+            if any(ignored in root for ignored in [".git", "node_modules", "__pycache__", ".venv", "data/remediation", "data/sonar_scans", ".agents", ".mvn", "/target/", "\\target\\"]):
+                continue
+            for file in files:
+                full_path = os.path.join(root, file)
+                try:
+                    with open(full_path, "r", encoding="utf-8", errors="ignore") as f:
+                        content = f.read()
 
-    for root, _, files in os.walk(target_dir):
-        if any(ignored in root for ignored in [".git", "node_modules", "__pycache__", ".venv", "data/remediation", "data/sonar_scans", ".agents", ".mvn", "/target/", "\\target\\"]):
-            continue
-        for file in files:
-            full_path = os.path.join(root, file)
-            try:
-                with open(full_path, "r", encoding="utf-8", errors="ignore") as f:
-                    content = f.read()
-
-                if file == "requirements.txt":
-                    all_findings.extend(audit_requirements_txt(full_path, content))
-                elif file == "package.json":
-                    all_findings.extend(audit_package_json(full_path, content))
-                elif file == "pom.xml":
-                    all_findings.extend(audit_pom_xml(full_path, content))
-                elif file == "go.mod":
-                    all_findings.extend(audit_go_mod(full_path, content))
-                elif file == "composer.json":
-                    all_findings.extend(audit_composer_json(full_path, content))
-            except Exception as e:
-                print(f"⚠️ [SCA-Auditor] Could not read {full_path}: {e}")
+                    if file == "requirements.txt":
+                        all_findings.extend(audit_requirements_txt(full_path, content))
+                    elif file == "package.json":
+                        all_findings.extend(audit_package_json(full_path, content))
+                    elif file == "pom.xml":
+                        all_findings.extend(audit_pom_xml(full_path, content))
+                    elif file == "go.mod":
+                        all_findings.extend(audit_go_mod(full_path, content))
+                    elif file == "composer.json":
+                        all_findings.extend(audit_composer_json(full_path, content))
+                except Exception as e:
+                    print(f"⚠️ [SCA-Auditor] Could not read {full_path}: {e}")
+                    outcome.failed(f"read:{full_path}", e)
+    finally:
+        _active_outcome_tls.outcome = None
 
     # Persist findings to database. Same fixes as auditor_master_vulnerabilities.py: file
     # location stored in url_path, and deduplication_engine.log_finding_deduplicated() replaces
@@ -615,7 +628,9 @@ def run_sca_audit(target_dir: str = "/app", asset_id: str = None) -> List[Dict[s
                     _apply_unreachable_downgrade(cur, deduplication_engine, _vuln_id, item["severity"])
 
             if asset_id is not None:
-                resolved_count = deduplication_engine.reconcile_resolved_findings(cur, asset_id, "sca-native", active_fingerprints)
+                resolved_count = deduplication_engine.reconcile_resolved_findings(
+                    cur, asset_id, "sca-native", active_fingerprints, outcome=outcome
+                )
                 if resolved_count:
                     print(f"✅ [SCA-Auditor] Reconciled {resolved_count} stale sca-native finding(s) as RESOLVED for asset {asset_id}.")
     except Exception as db_err:

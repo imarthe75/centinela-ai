@@ -1,0 +1,57 @@
+id: CODE-INJECTION-EVAL::js
+language: javascript
+rule:
+  any:
+    - pattern: eval($X)
+    - pattern: eval($X, $$$REST)
+constraints:
+  X:
+    not:
+      any:
+        - kind: string
+        - all:
+            - kind: template_string
+            - not:
+                has:
+                  kind: template_substitution
+                  stopBy: end
+---
+id: PATH-TRAVERSAL-RISK::js
+language: javascript
+rule:
+  any:
+    - pattern: $FS.$M($P)
+    - pattern: $FS.$M($P, $$$REST)
+constraints:
+  FS:
+    regex: '^(fs|fsp|fsPromises|fse)$'
+  M:
+    regex: '^(open|openSync|readFile|readFileSync|writeFile|writeFileSync|createReadStream|createWriteStream|unlink|unlinkSync|appendFile|appendFileSync)$'
+  P:
+    not:
+      any:
+        - kind: string
+        - all:
+            - kind: template_string
+            - not:
+                has:
+                  kind: template_substitution
+                  stopBy: end
+---
+id: SQL-INJECTION-CONCAT::js
+language: javascript
+rule:
+  any:
+    - pattern: $C.$M($Q)
+    - pattern: $C.$M($Q, $$$REST)
+constraints:
+  M:
+    regex: '^(execute|query|raw|exec)$'
+  Q:
+    any:
+      - kind: binary_expression
+      - all:
+          - kind: template_string
+          - has:
+              kind: template_substitution
+              stopBy: end

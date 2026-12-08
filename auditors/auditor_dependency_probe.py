@@ -130,12 +130,20 @@ def check_dependencies(deps: List[Dict[str, Any]], prober=probe) -> List[Dict[st
 
 
 def run_dependency_probe(target_dir: str, asset_id: Optional[str] = None) -> List[Dict[str, Any]]:
-    findings = check_dependencies(extract_dependencies(target_dir))
+    from core.scan_outcome import ScanOutcome
+    outcome = ScanOutcome(ENGINE, target_dir)
+    try:
+        deps = extract_dependencies(target_dir)
+        findings = check_dependencies(deps)
+    except Exception as exc:
+        outcome.failed("dependency-probe", exc)
+        logger.warning("Dependency probe failed for %s: %s", target_dir, exc, exc_info=True)
+        return []
     if asset_id is not None:
         active = set()
         with db_manager.get_db_cursor() as cur:
             for f in findings:
                 active.add(de.calculate_fingerprint(asset_id, f["cve_id"], f["url_path"]))
                 de.log_finding_deduplicated(cur, asset_id, f["cve_id"], f["severity"], f["description"], scan_engine=ENGINE, url_path=f["url_path"], preserve_status=True)
-            de.reconcile_resolved_findings(cur, asset_id, ENGINE, active)
+            de.reconcile_resolved_findings(cur, asset_id, ENGINE, active, outcome=outcome)
     return findings

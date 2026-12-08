@@ -7,7 +7,6 @@ import time
 import json
 import redis
 import psycopg2
-import concurrent.futures
 from psycopg2.extras import RealDictCursor
 from core import db_manager
 from core import agent_ledger
@@ -237,108 +236,31 @@ if not (groq_llm or nvidia_llm or gemini_client or openrouter_llm or extra_llms)
     print("⚠️ [Centinela-AI] No AI provider initialized (Groq/Gemini/NVIDIA/OpenRouter all unavailable or missing keys). Correlation will use the heuristic engine only.")
 
 
-# Shared pool for imposing a true wall-clock deadline on each provider call, on top of
-# whatever timeout each client is already configured with. max_workers is generous (I/O-bound
-# calls, not CPU-bound) since several independent background loops (correlation, CIS, CTI,
-# heuristics) can each call call_ai_cascade() around the same time.
-_cascade_executor = concurrent.futures.ThreadPoolExecutor(max_workers=16, thread_name_prefix="ai-cascade")
-
-def _call_with_hard_deadline(fn, timeout_s, provider_name):
-    """
-    Runs fn() with a true wall-clock deadline via a worker thread, independent of whatever
-    idle/read-timeout semantics the underlying HTTP client uses internally.
-
-    Real incident, 2026-08-13: a live OpenRouter call hung for 30+ minutes despite
-    request_timeout=90 configured on the ChatOpenAI client. Confirmed live, isolated from any
-    external factor, that the client's own timeout DOES fire correctly against a true
-    "TCP-connected, server never responds" hang (tested against a real hang-simulating local
-    TCP listener -- fired at exactly the configured 15s). That rules out a client
-    misconfiguration. The much more likely real cause: OpenRouter's free-tier gateway trickling
-    periodic keep-alive/SSE-heartbeat bytes while a backed-up shared model churns, which resets
-    httpx's *idle* read-timeout clock on every byte without the response ever completing -- a
-    known real failure mode for streaming-capable HTTP APIs, not something any per-request
-    `timeout=` kwarg protects against on its own.
-
-    future.result(timeout=...) from a separate worker thread doesn't care whether bytes are
-    trickling in or not -- it fires at the wall-clock deadline regardless. The worker thread
-    itself is abandoned (not killed -- Python cannot force-kill a thread) if it doesn't finish
-    in time; that leaks one thread's resources until the underlying network call eventually
-    errors or closes on its own, which is a real but bounded cost, in exchange for never again
-    blocking the whole correlation loop for 30+ minutes on a single stuck call.
-    """
-    future = _cascade_executor.submit(fn)
-    try:
-        return future.result(timeout=timeout_s)
-    except concurrent.futures.TimeoutError:
-        raise TimeoutError(f"{provider_name} exceeded hard {timeout_s}s wall-clock deadline (client-level timeout did not fire -- likely a keep-alive/heartbeat trickle)")
-
-
-# Per-tier cooldown (2026-10-01). When every free tier is out of quota at once (it happens daily), each finding used to
-# retry all 8 tiers -- including NVIDIA/OpenRouter's up-to-100s waits -- before falling to the heuristic engine. A tier that
-# just answered "quota exhausted"/timed out is now skipped for a while; the cooldown length depends on what kind of failure it was.
-MAX_PROMPT_CHARS = int(os.getenv("AI_MAX_PROMPT_CHARS", "24000"))  # ~6k tokens: fits Groq's 8k tokens/min free limit
-_tier_cooldown = {}  # label -> epoch seconds until which the tier is skipped
-_cascade_state = {"all_unavailable": False, "last_label": None}
-
-
-def _cooldown_seconds(err_text):
-    t = str(err_text).lower()
-    # A request that is too big for the model is a problem with THIS prompt, not with the provider: pausing the tier for it
-    # (it used to match the generic "invalid" below and pause Groq 30 min) would starve every later, normal-sized request.
-    if any(x in t for x in ("reduce the length", "context length", "context window", "maximum context", "max_tokens must be",
-                            "input is too long", "prompt is too long")):
-        return 0
-    if any(x in t for x in ("per day", "tpd", "rpd", "daily", "allocation", "neurons", "free-models-per-day")):
-        return 3600       # daily quota gone: no point retrying for an hour
-    if any(x in t for x in ("per minute", "tpm", "rpm", "request too large", "too many requests")):
-        return 60         # per-minute window
-    if any(x in t for x in ("429", "rate limit", "resource_exhausted", "quota")):
-        return 900        # quota of unknown window
-    if any(x in t for x in ("timed out", "timeout", "exceeded hard", "503", "unavailable", "overloaded")):
-        return 180        # slow/overloaded, usually transient
-    if any(x in t for x in ("401", "403", "404", "invalid api key", "invalid_api_key", "incorrect api key", "api key not valid",
-                            "api_key_invalid", "not found", "unauthorized", "payment")):
-        return 1800       # misconfiguration / blocked account
-    return 120
-
-
-_usage_prune_counter = {"n": 0}
+from core.ai_cascade_runtime import (  # noqa: E402
+    MAX_PROMPT_CHARS,
+    _cascade_state,
+    _tier_cooldown,
+    call_with_hard_deadline as _call_with_hard_deadline,
+    cascade_all_unavailable,
+    cooldown_seconds as _cooldown_seconds,
+    get_cascade_executor as _get_cascade_executor,
+    record_ai_usage as _runtime_record_ai_usage,
+    shutdown_cascade_executor as _shutdown_cascade_executor,
+)
 
 
 def _record_ai_usage(label, ok, usage, started_at, error_text=None, error_kind=None, cooldown_secs=None):
-    """Writes one ai_provider_usage row for the "Tokens IA" screen. Never raises (Rule #6: failures are logged with a
-    traceback, but the AI cascade must not break because bookkeeping did)."""
-    try:
-        t = (error_text or "").lower()
-        if error_kind is None and not ok:
-            error_kind = ("quota_day" if cooldown_secs == 3600 else "quota_minute" if cooldown_secs == 60
-                          else "quota" if cooldown_secs == 900 else "timeout" if cooldown_secs == 180
-                          else "auth" if cooldown_secs == 1800 else "error")
-        model = label.split(":", 1)[1] if ":" in label else {
-            "groq": model_name, "google_genai": google_model_name, "nvidia_nim": nvidia_model_name,
-            "openrouter": openrouter_model_name}.get(label)
-        from core.ai_call_context import current as _ai_call_current
-        purpose, vuln_id = _ai_call_current()
-        with db_manager.get_db_cursor() as cur:
-            cur.execute(
-                """INSERT INTO public.ai_provider_usage
-                   (tier, model, ok, prompt_tokens, completion_tokens, latency_ms, error_kind, error_text, cooldown_until, purpose, vuln_id)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s, CASE WHEN %s::int IS NULL THEN NULL ELSE NOW() + (%s::int * INTERVAL '1 second') END, %s, %s::uuid)""",
-                (label, model, ok, usage.get("prompt"), usage.get("completion"), int((time.time() - started_at) * 1000),
-                 error_kind, (error_text or "")[:500] or None, cooldown_secs, cooldown_secs, purpose, vuln_id))
-            _usage_prune_counter["n"] += 1
-            if _usage_prune_counter["n"] % 200 == 0:
-                cur.execute("DELETE FROM public.ai_provider_usage WHERE ts < NOW() - INTERVAL '30 days'")
-    except Exception:
-        import traceback
-        traceback.print_exc()
-        print(f"⚠️ [Centinela-AI] could not record AI usage for tier {label}")
-
-
-def cascade_all_unavailable():
-    """True if the LAST call_ai_cascade() found no tier able to answer because they are all in cooldown or failed
-    with quota/availability errors (as opposed to a provider answering with unusable content)."""
-    return _cascade_state["all_unavailable"]
+    """Delegates AI usage persistence to core.ai_cascade_runtime with configured default model names."""
+    _runtime_record_ai_usage(
+        label, ok, usage, started_at,
+        error_text=error_text, error_kind=error_kind, cooldown_secs=cooldown_secs,
+        default_models={
+            "groq": model_name,
+            "google_genai": google_model_name,
+            "nvidia_nim": nvidia_model_name,
+            "openrouter": openrouter_model_name,
+        },
+    )
 
 
 def _tiers_avoiding(tiers, avoid_labels):

@@ -63,6 +63,45 @@ class TestStructuralConfirmation(unittest.TestCase):
             got = sorted(first for fam, first, _l in a.structural_matches(p, "java") if fam == "SQL-INJECTION-CONCAT")
         self.assertEqual(got, [2])
 
+    def test_python_deserialization_and_weak_crypto_yaml_rules(self):
+        src = (
+            "import hashlib, pickle, yaml\n"
+            "pickle.loads(raw)\n"
+            "yaml.load(doc, Loader=yaml.SafeLoader)\n"
+            "yaml.load(doc)\n"
+            "hashlib.md5(pw)\n"
+            "hashlib.md5(pw, usedforsecurity=False)\n"
+            "hashlib.sha256(pw)\n"
+        )
+        with tempfile.TemporaryDirectory() as d:
+            p = _write(d, "d.py", src)
+            matches = a.structural_matches(p, "python")
+        got = sorted((fam, first) for fam, first, _last in matches)
+        self.assertEqual(
+            got,
+            [
+                ("INSECURE-DESERIALIZATION", 2),
+                ("INSECURE-DESERIALIZATION", 4),
+                ("WEAK-CRYPTOGRAPHY", 5),
+            ],
+        )
+
+    def test_java_weak_crypto_yaml_rules(self):
+        src = (
+            'import java.security.MessageDigest;\n'
+            'import javax.crypto.Cipher;\n'
+            'class C { void m() throws Exception {\n'
+            '  MessageDigest.getInstance("MD5");\n'
+            '  MessageDigest.getInstance("SHA-256");\n'
+            '  Cipher.getInstance("AES");\n'
+            '  Cipher.getInstance("AES/GCM/NoPadding");\n'
+            '}}\n'
+        )
+        with tempfile.TemporaryDirectory() as d:
+            p = _write(d, "C.java", src)
+            got = sorted(first for fam, first, _last in a.structural_matches(p, "java") if fam == "WEAK-CRYPTOGRAPHY")
+        self.assertEqual(got, [4, 6])
+
 
 class TestFailClosed(unittest.TestCase):
     def test_unsupported_language_or_missing_binary_keeps_everything(self):

@@ -128,8 +128,11 @@ def generate_sbom(target_dir: str, timeout: int = 300) -> Optional[Dict[str, Any
 
 def run_license_audit(target_dir: str, asset_id: Optional[str] = None, display_name: str = "") -> List[Dict[str, Any]]:
     """syft -> classify -> persist (INFORMATIONAL) -> reconcile. Without a real asset_id nothing is written (nothing to attribute to)."""
+    from core.scan_outcome import ScanOutcome
+    outcome = ScanOutcome(ENGINE, display_name or target_dir)
     sbom = generate_sbom(target_dir)
     if sbom is None:
+        outcome.failed("syft", RuntimeError("syft failed to generate SBOM"))
         return []
     findings = audit_sbom_licenses(sbom, display_name)
     if asset_id is None:
@@ -142,7 +145,7 @@ def run_license_audit(target_dir: str, asset_id: Optional[str] = None, display_n
                 active.add(deduplication_engine.calculate_fingerprint(asset_id, f["cve_id"], URL_PATH))
                 deduplication_engine.log_finding_deduplicated(cur, asset_id, f["cve_id"], f["severity"], f["description"], ENGINE,
                                                               url_path=URL_PATH, preserve_status=True, finding_category="INFORMATIONAL")
-            deduplication_engine.reconcile_resolved_findings(cur, asset_id, ENGINE, active)
+            deduplication_engine.reconcile_resolved_findings(cur, asset_id, ENGINE, active, outcome=outcome)
     except Exception:
         import traceback
         traceback.print_exc()

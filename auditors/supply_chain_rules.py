@@ -36,7 +36,7 @@ vite rollup esbuild next nuxt redux mobx uuid dotenv cors body-parser cookie-par
 mongoose sequelize mysql mysql2 pg sqlite3 redis ioredis socket.io ws yargs minimist glob rimraf mkdirp fs-extra
 semver async bluebird classnames prop-types styled-components sass node-sass less nodemon concurrently cross-env
 husky lint-staged zod joi yup ajv qs core-js regenerator-runtime colors inquirer ora boxen figlet electron puppeteer
-playwright cheerio jsdom marked highlight.js chart.js three d3 leaflet primeng primeicons ngx-toastr keycloak-js
+playwright cheerio jsdom marked highlight.js chart.js three d3 leaflet primeng primeicons openng ngx-toastr keycloak-js
 angular-oauth2-oidc date-fns luxon numeral validator xlsx pdfkit nodemailer multer helmet morgan winston pino
 tslint preact react-is
 """.split())

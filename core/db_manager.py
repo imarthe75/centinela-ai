@@ -4,6 +4,7 @@ Manages PostgreSQL connection pooling, Vault secret resolution, and database tra
 """
 from core import org_config
 import os
+import logging
 try:
     import psycopg2
     from psycopg2 import pool
@@ -116,8 +117,8 @@ def get_db_connection():
         except Exception:
             try:
                 db_pool.putconn(conn, close=True)
-            except Exception:
-                pass
+            except Exception as close_exc:
+                logging.getLogger("centinela.db").debug("Failed closing stale DB connection during probe: %s", close_exc)
             conn = db_pool.getconn()
     else:
         # both attempts failed -- let the caller see it rather than yield a known-bad connection

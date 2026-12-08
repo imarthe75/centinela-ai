@@ -1,0 +1,89 @@
+id: CODE-INJECTION-EVAL::py
+language: python
+rule:
+  any:
+    - pattern: eval($X)
+    - pattern: eval($X, $$$REST)
+constraints:
+  X:
+    not:
+      all:
+        - kind: string
+        - not:
+            has:
+              kind: interpolation
+              stopBy: end
+---
+id: CMD-INJECTION-SHELL-TRUE::py
+language: python
+rule:
+  all:
+    - pattern: subprocess.$F($CMD, $$$REST)
+    - has:
+        kind: argument_list
+        has:
+          kind: keyword_argument
+          regex: '^shell\s*=\s*True$'
+constraints:
+  CMD:
+    not:
+      all:
+        - kind: string
+        - not:
+            has:
+              kind: interpolation
+              stopBy: end
+---
+id: PATH-TRAVERSAL-RISK::py
+language: python
+rule:
+  any:
+    - pattern: open($P)
+    - pattern: open($P, $$$REST)
+constraints:
+  P:
+    any:
+      - kind: binary_operator
+      - all:
+          - kind: string
+          - has:
+              kind: interpolation
+              stopBy: end
+---
+id: SQL-INJECTION-CONCAT::py
+language: python
+rule:
+  any:
+    - pattern: $C.execute($Q)
+    - pattern: $C.execute($Q, $$$REST)
+constraints:
+  Q:
+    kind: binary_operator
+---
+id: INSECURE-DESERIALIZATION::py
+language: python
+rule:
+  any:
+    - pattern: pickle.loads($$$ARGS)
+    - pattern: pickle.load($$$ARGS)
+    - pattern: marshal.loads($$$ARGS)
+    - all:
+        - pattern: yaml.load($$$ARGS)
+        - not:
+            has:
+              kind: keyword_argument
+              stopBy: end
+              regex: '^Loader\s*=\s*(yaml\.)?SafeLoader$'
+---
+id: WEAK-CRYPTOGRAPHY::py
+language: python
+rule:
+  all:
+    - any:
+        - pattern: hashlib.md5($$$ARGS)
+        - pattern: hashlib.sha1($$$ARGS)
+    - not:
+        has:
+          kind: keyword_argument
+          stopBy: end
+          regex: '^usedforsecurity\s*=\s*False$'

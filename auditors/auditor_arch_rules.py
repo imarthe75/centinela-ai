@@ -408,7 +408,7 @@ def _scan_angular_template(file_path: str, content: str) -> List[Dict[str, Any]]
             f"La lista del bucle se obtiene llamando a {m.group(1)}({m.group(2).strip()}) dentro del template: se reevalúa en cada ciclo de detección de "
             f"cambios y devuelve un arreglo nuevo, lo que re-renderiza toda la lista. Calcularla una vez con computed() (o en el store) y enlazar la señal."))
 
-    # PrimeNG lazy table that also loads from ngOnInit -> the first page is requested twice (onLazyLoad fires on init unless lazyLoadOnInit=false).
+    # PrimeNG / OpenNG Optimus UI lazy table that also loads from ngOnInit -> the first page is requested twice (onLazyLoad fires on init unless lazyLoadOnInit=false).
     if re.search(r"\(onLazyLoad\)\s*=", content) and not re.search(r"\[lazyLoadOnInit\]\s*=\s*\"false\"", content):
         ts_path = re.sub(r"\.html$", ".ts", file_path)
         try:
@@ -425,8 +425,8 @@ def _scan_angular_template(file_path: str, content: str) -> List[Dict[str, Any]]
                 f"la primera página se pide dos veces. Requiere validación (comprobar en la pestaña Red). Quitar la carga de ngOnInit o poner "
                 f"[lazyLoadOnInit]=\"false\"."))
 
-    # Submit/save/delete buttons with no busy guard in the template -> double click = two requests.
-    for m in re.finditer(r"<(?:p-button|button)\b[^>]*>", content):
+    # Submit/save/delete buttons (HTML, PrimeNG, OpenNG Optimus UI) with no busy guard in the template -> double click = two requests.
+    for m in re.finditer(r"<(?:p-button|ong-button|button)\b[^>]*>", content):
         tag = m.group(0)
         if not re.search(r"\(click\)|\(onClick\)|type=\"submit\"", tag):
             continue

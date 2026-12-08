@@ -1,5 +1,5 @@
 """
-Structural confirmation of line-regex findings with ast-grep (ADR-0022 §8; ast-grep is MIT, https://ast-grep.github.io).
+Structural confirmation of line-regex findings with ast-grep (ADR-0022 §8, ADR-0027; ast-grep is MIT, https://ast-grep.github.io).
 
 The native SAST engine finds risky calls with single-line regular expressions. A regex cannot tell a real call from the
 same characters inside a string or comment, `window.open(url + x)` from a file `open(path + x)`, or `eval(variable)` from
@@ -7,40 +7,50 @@ same characters inside a string or comment, `window.open(url + x)` from a file `
 "no real risk" 88/148 PATH-TRAVERSAL-RISK in .js (mostly minified jQuery and vendored plugins), 37/139 + 44/84
 CODE-INJECTION-EVAL in .js/.java and 14/23 SQL-INJECTION-CONCAT.
 
-How it works: after the regex pass of a file, if (and only if) the file has a finding of one of these families, ast-grep
-parses that file once and looks for the dangerous SHAPE -- a call whose argument is NOT a constant literal:
-
-  CODE-INJECTION-EVAL       eval(<no literal>) [Python/JS/TS]; <receiver>.eval(<no literal>) [Java ScriptEngine & co.]
-  CMD-INJECTION-SHELL-TRUE  subprocess.<f>(<no literal>, ..., shell=True) [Python]
-  PATH-TRAVERSAL-RISK       open(<concatenation or f-string>) [Python]; fs.<read/write/open/stream>(<no literal>) [JS/TS]
-  SQL-INJECTION-CONCAT      <x>.execute/query/executeQuery/createQuery/...(<concatenation>) [Python/JS/TS/Java]
-
-A regex finding whose line holds no such shape is dropped; one that does is kept and says it was structurally confirmed.
+Rules live declaratively in `config/astgrep_rules/<language>.yml` (with inline fallback if a file is absent) and now
+also cover `INSECURE-DESERIALIZATION` (Python) and `WEAK-CRYPTOGRAPHY` (Python/Java) on languages that define those rules.
 Fail-closed: no ast-grep binary, an unsupported language, a parse error or a timeout keeps every finding untouched.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import traceback
-from typing import Any, Dict, List, Tuple
+from pathlib import Path
+from typing import Any, Dict, List, Set, Tuple
 
-FAMILIES = ("CODE-INJECTION-EVAL", "CMD-INJECTION-SHELL-TRUE", "PATH-TRAVERSAL-RISK", "SQL-INJECTION-CONCAT")
-LANG_BY_EXT = {".py": "python", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascript",
-               ".ts": "typescript", ".tsx": "tsx", ".java": "java"}
+FAMILIES = (
+    "CODE-INJECTION-EVAL",
+    "CMD-INJECTION-SHELL-TRUE",
+    "PATH-TRAVERSAL-RISK",
+    "SQL-INJECTION-CONCAT",
+    "INSECURE-DESERIALIZATION",
+    "WEAK-CRYPTOGRAPHY",
+)
+LANG_BY_EXT = {
+    ".py": "python",
+    ".js": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".jsx": "javascript",
+    ".ts": "typescript",
+    ".tsx": "tsx",
+    ".java": "java",
+}
+RULES_DIR = Path(__file__).resolve().parents[1] / "config" / "astgrep_rules"
 TIMEOUT_S = int(os.getenv("ASTGREP_TIMEOUT_S", "60"))
-# Java has no global eval: `x.eval(...)` is only code execution when x is a script/expression engine. The receiver's type is
-# not visible to a syntax tree, so the file must also import one (measured 2026-11-12: OFBiz's own `condition.eval(context)`
-# methods were the bulk of the Java CODE-INJECTION-EVAL findings).
-JAVA_SCRIPT_ENGINE_IMPORT = __import__("re").compile(
+JAVA_SCRIPT_ENGINE_IMPORT = re.compile(
     r"^\s*import\s+(static\s+)?(javax\.script|groovy\.(lang|util)|org\.codehaus\.groovy|org\.apache\.commons\.jexl\d?|org\.mvel2|"
-    r"ognl|org\.mozilla\.javascript|jdk\.nashorn|org\.openjdk\.nashorn|org\.graalvm\.polyglot|bsh)\b", __import__("re").M)
+    r"ognl|org\.mozilla\.javascript|jdk\.nashorn|org\.openjdk\.nashorn|org\.graalvm\.polyglot|bsh)\b",
+    re.M,
+)
 CONFIRMED_NOTE = " [Confirmado por análisis estructural (ast-grep): la llamada recibe un valor no constante.]"
 
-# A literal that cannot carry outside input: a plain string (no interpolation) / a template without substitutions.
 _PY_LITERAL = "all: [{kind: string}, {not: {has: {kind: interpolation, stopBy: end}}}]"
 _JS_LITERAL = "any: [{kind: string}, {all: [{kind: template_string}, {not: {has: {kind: template_substitution, stopBy: end}}}]}]"
 _JAVA_LITERAL = "kind: string_literal"
+_RULE_ID_RE = re.compile(r"^\s*id:\s*([A-Z0-9_-]+)::", re.M)
 
 
 def _call_any(callee: str, var: str) -> str:
@@ -48,8 +58,8 @@ def _call_any(callee: str, var: str) -> str:
     return f"any: [{{pattern: '{callee}(${var})'}}, {{pattern: '{callee}(${var}, $$$REST)'}}]"
 
 
-def _rules() -> Dict[str, str]:
-    """Rule YAML per ast-grep language. Rule ids are `<FAMILY>::<n>`."""
+def _inline_rules() -> Dict[str, str]:
+    """Inline fallback rule YAML per ast-grep language if `config/astgrep_rules/<lang>.yml` is missing."""
     js_like = lambda lang: f"""
 id: CODE-INJECTION-EVAL::js
 language: {lang}
@@ -116,14 +126,31 @@ constraints:
     }
 
 
+def _rules() -> Dict[str, str]:
+    """Loads rule YAML from `config/astgrep_rules/<lang>.yml`, falling back to inline definitions."""
+    out = _inline_rules()
+    for lang in list(out.keys()):
+        p = RULES_DIR / f"{lang}.yml"
+        if p.is_file():
+            out[lang] = p.read_text(encoding="utf-8")
+    return out
+
+
+def _supported_families_for_lang(language: str) -> Set[str]:
+    text = _rules().get(language, "")
+    return {m.group(1) for m in _RULE_ID_RE.finditer(text)} & set(FAMILIES)
+
+
 def available() -> bool:
     return shutil.which("ast-grep") is not None
 
 
 def structural_matches(file_path: str, language: str) -> List[Tuple[str, int, int]]:
     """[(family, first_line, last_line)] (1-based). Raises on any ast-grep failure: the caller fails closed."""
-    res = subprocess.run(["ast-grep", "scan", "--inline-rules", _rules()[language], "--json=compact", file_path],
-                         capture_output=True, text=True, timeout=TIMEOUT_S)
+    res = subprocess.run(
+        ["ast-grep", "scan", "--inline-rules", _rules()[language], "--json=compact", file_path],
+        capture_output=True, text=True, timeout=TIMEOUT_S,
+    )
     if res.returncode not in (0, 1):
         raise RuntimeError(f"ast-grep rc={res.returncode}: {res.stderr[-300:]}")
     out = []
@@ -135,13 +162,14 @@ def structural_matches(file_path: str, language: str) -> List[Tuple[str, int, in
 
 
 def confirm(file_path: str, findings: List[Dict[str, Any]], content: str = None) -> Tuple[List[Dict[str, Any]], int]:
-    """(findings kept, how many regex findings were dropped). Only the four families are touched.
-    `content` is the exact text the regex pass saw; ast-grep analyses THAT text (written to a temporary file with the same
-    extension), so a relative or stale `file_path` can never make a real finding disappear. Without content the file on
-    disk is used, and if it does not exist everything is kept."""
-    candidates = [f for f in findings if f.get("cve_id") in FAMILIES]
+    """(findings kept, how many regex findings were dropped). Only families supported for the file's language are touched.
+    Fail-closed: missing binary, unsupported language/family, parse error, or timeout keeps findings untouched."""
     lang = LANG_BY_EXT.get(os.path.splitext(file_path)[1].lower())
-    if not candidates or not lang or not available():
+    if not lang or not available():
+        return findings, 0
+    active_families = _supported_families_for_lang(lang)
+    candidates = [f for f in findings if f.get("cve_id") in active_families]
+    if not candidates:
         return findings, 0
     tmp = None
     try:
@@ -179,7 +207,7 @@ def confirm(file_path: str, findings: List[Dict[str, Any]], content: str = None)
             matches = [m for m in matches if m[0] != "CODE-INJECTION-EVAL"]
     kept, dropped = [], 0
     for f in findings:
-        if f.get("cve_id") not in FAMILIES:
+        if f.get("cve_id") not in active_families:
             kept.append(f)
             continue
         line = int(f.get("line") or 0)

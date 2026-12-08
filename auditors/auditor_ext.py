@@ -2,6 +2,7 @@ import psycopg2
 from core import db_manager, asset_types
 import subprocess
 import json
+import logging
 import os
 import time
 from auditors import auditor_trivy_config
@@ -182,7 +183,8 @@ def scan_repo(asset_id, repo):
             for res in data.get('Results', []):
                 for vuln in res.get('Vulnerabilities', []):
                     log_vulnerability(asset_id, vuln.get('VulnerabilityID', 'TRIVY-REPO'), vuln.get('Severity', 'Medium'), vuln.get('Description', 'Dependency vulnerability'))
-        except: pass
+        except (json.JSONDecodeError, TypeError) as exc:
+            logging.getLogger("centinela.auditor_ext").warning("Invalid JSON from trivy repo on %s: %s", repo, exc, exc_info=True)
 
     # 2. Checkov - IaC misconfiguration
     result_checkov = subprocess.run(['checkov', '-d', repo, '--quiet', '--soft-fail', '--output', 'json'], capture_output=True, text=True)

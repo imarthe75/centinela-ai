@@ -52,10 +52,10 @@ _SKIP_INPUT_TYPES = {"hidden", "submit", "button", "reset", "image"}
 # markup, the unambiguous case.
 _EMPTY_LINK_RE = re.compile(r'<a\b([^>]*)>\s*</a>', re.IGNORECASE)
 _EMPTY_BUTTON_RE = re.compile(r'<button\b([^>]*)>\s*</button>', re.IGNORECASE)
-# Real false positive found and fixed 2026-08-25, live against the proyecto-k frontend: PrimeNG's
-# `pButton` directive (301 real occurrences in this one repo alone, confirmed via grep) renders
-# its `label="..."` attribute AS the button's visible/accessible text at runtime -- the tag's own
-# HTML content is correctly empty by design, that's how the component works, not a violation.
+# Real false positive found and fixed 2026-08-25, live against the proyecto-k frontend: PrimeNG /
+# OpenNG Optimus UI (@openng/optimus-ui) `pButton` directive renders its `label="..."` attribute
+# AS the button's visible/accessible text at runtime -- the tag's own HTML content is correctly
+# empty by design, that's how the component works, not a violation.
 # `label=` isn't a standard WCAG accessible-name attribute on its own, but given how dominant this
 # real pattern is here (and the same convention exists in Angular Material/ng-bootstrap), treating
 # it as an accepted accessible-name source avoids drowning real violations in framework noise.
@@ -110,7 +110,7 @@ _CSS_BLOCK_RE = re.compile(r"([^{}]+)\{([^{}]*)\}")
 _OUTLINE_REMOVED_RE = re.compile(r"\boutline\s*:\s*(none|0)\b|\boutline-style\s*:\s*none\b", re.IGNORECASE)
 _FOCUS_ALTERNATIVE_RE = re.compile(r"\b(box-shadow|border(-color|-width|-bottom)?|background(-color)?|text-decoration|outline\s*:\s*(?!none|0)[^;]+)\s*:", re.IGNORECASE)
 # vendored themes/minified bundles are not the project's own CSS (same reasoning as the SonarQube exclusions)
-_VENDORED_CSS_RE = re.compile(r"(\.min\.|/assets/layout/|/assets/theme|/vendor/|/primeng/|/primeicons/|/node_modules/)", re.IGNORECASE)
+_VENDORED_CSS_RE = re.compile(r"(\.min\.|/assets/layout/|/assets/theme|/vendor/|/primeng/|/primeicons/|/openng/|/optimus-ui/|/node_modules/)", re.IGNORECASE)
 
 
 def _viewport_blocks_zoom(tag: str) -> bool:

@@ -341,6 +341,10 @@ def audit_project(project: Dict[str, Any], repo_dir: Optional[str], gitlab_url: 
 
 def log_gitlab_config_findings(asset_id: str, project_path: str, result: Dict[str, Any]) -> int:
     from core import db_manager, deduplication_engine
+    from core.scan_outcome import ScanOutcome
+    outcome = ScanOutcome(SCAN_ENGINE, project_path)
+    for item in result.get("not_evaluated") or []:
+        outcome.failed(str(item), RuntimeError(f"GitLab config section '{item}' not evaluated"))
     with db_manager.get_db_cursor() as cur:
         marker = (f"Auditoría de configuración GitLab de {project_path}: {len(result['findings'])} hallazgo(s)"
                   + ("" if result["complete"] else f"; NO evaluado: {', '.join(result['not_evaluated'])}") + ".")
@@ -353,6 +357,5 @@ def log_gitlab_config_findings(asset_id: str, project_path: str, result: Dict[st
             deduplication_engine.log_finding_deduplicated(
                 cur, asset_id, f["cve_id"], f["severity"], f["description"], SCAN_ENGINE,
                 url_path=f["url_path"], open_status="OPEN", preserve_status=True)
-        if result["complete"]:   # a partial view must never close findings it simply couldn't see
-            deduplication_engine.reconcile_resolved_findings(cur, asset_id, SCAN_ENGINE, active)
+        deduplication_engine.reconcile_resolved_findings(cur, asset_id, SCAN_ENGINE, active, outcome=outcome)
     return len(result["findings"])

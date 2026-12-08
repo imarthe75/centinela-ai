@@ -103,3 +103,35 @@ class RuntimeSessionReconcileTest(unittest.TestCase):
             self.assertEqual(calls, [])
             auditor_runtime_session._persist([], "00000000-0000-0000-0000-000000000000", ScanOutcome("x", "a"))
             self.assertEqual(len(calls), 1)
+
+
+class ReconcileOutcomeGateTest(unittest.TestCase):
+    def setUp(self):
+        with db_manager.get_db_cursor() as cur:
+            cur.execute("DELETE FROM vulnerability_log WHERE asset_id IN (SELECT id FROM infra_inventory WHERE asset_name = %s)", (NAME,))
+            cur.execute("DELETE FROM infra_inventory WHERE asset_name = %s", (NAME,))
+            cur.execute("INSERT INTO infra_inventory (asset_name, asset_type, endpoint) VALUES (%s, 'Repository', 'x') RETURNING id::text", (NAME,))
+            self.asset_id = cur.fetchone()[0]
+            de.log_finding_deduplicated(cur, self.asset_id, "SCA-CVE-2024-0001", "HIGH", "seed", "sca-native",
+                                        url_path="requirements.txt:1", open_status="OPEN", preserve_status=True)
+
+    def tearDown(self):
+        with db_manager.get_db_cursor() as cur:
+            cur.execute("DELETE FROM vulnerability_log WHERE asset_id::text = %s", (self.asset_id,))
+            cur.execute("DELETE FROM infra_inventory WHERE id::text = %s", (self.asset_id,))
+
+    def test_reconcile_aborts_when_outcome_has_failure(self):
+        failed = ScanOutcome("sca-native", "repo")
+        failed.failed("osv:PyPI", ConnectionError("OSV unreachable"))
+        with db_manager.get_db_cursor() as cur:
+            closed = de.reconcile_resolved_findings(cur, self.asset_id, "sca-native", set(), outcome=failed)
+            self.assertEqual(closed, 0)
+            cur.execute("SELECT status FROM vulnerability_log WHERE asset_id::text = %s", (self.asset_id,))
+            self.assertEqual(cur.fetchone()[0], "OPEN")
+
+        ok = ScanOutcome("sca-native", "repo")
+        with db_manager.get_db_cursor() as cur:
+            closed = de.reconcile_resolved_findings(cur, self.asset_id, "sca-native", set(), outcome=ok)
+            self.assertEqual(closed, 1)
+            cur.execute("SELECT status FROM vulnerability_log WHERE asset_id::text = %s", (self.asset_id,))
+            self.assertEqual(cur.fetchone()[0], "RESOLVED")

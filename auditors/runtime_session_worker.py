@@ -7,10 +7,17 @@ stdout : ONE JSON document; sensitive values are MASKED here (first 6 characters
          ever leave the browser container.
 """
 import json
+import logging
 import re
 import sys
 
 from playwright.sync_api import sync_playwright
+
+_worker_logger = logging.getLogger("centinela.runtime_session_worker")
+if not _worker_logger.handlers:
+    _h = logging.StreamHandler(sys.stderr)
+    _h.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
+    _worker_logger.addHandler(_h)
 
 JWT = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 CURP = re.compile(r"\b[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d\b")
@@ -46,8 +53,8 @@ def main():
                         if found:
                             e = pii.setdefault((entry["url"], kind), {"url": entry["url"], "kind": kind, "count": 0, "sample": mask(found[0])})
                             e["count"] += len(found)
-            except Exception:
-                pass          # a response whose body cannot be read is simply not analysed
+            except Exception as exc:
+                _worker_logger.debug("Response body skipped (%s): %s", getattr(r, "url", "?"), exc)
         page.on("response", on_response)
 
         try:

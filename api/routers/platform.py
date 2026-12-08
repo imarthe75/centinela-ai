@@ -795,11 +795,11 @@ def get_system_config():
     """Returns all system settings and agent configurations from DB/env."""
     defaults = [
         {"key": "AI_PROVIDER", "value": os.getenv("AI_PROVIDER", "nvidia_nim"), "category": "LLM_AGENTS", "description": "Proveedor principal de IA (nvidia_nim, gemini_pro, groq, ollama)"},
-        {"key": "AI_MODEL", "value": os.getenv("AI_MODEL", "***REMOVED-SECRET***"), "category": "LLM_AGENTS", "description": "Modelo de LLM en ejecución"},
+        {"key": "AI_MODEL", "value": os.getenv("AI_MODEL", "meta/llama-3.3-70b-instruct"), "category": "LLM_AGENTS", "description": "Modelo de LLM en ejecución"},
         {"key": "NVIDIA_NIM_API_KEY", "value": os.getenv("NVIDIA_NIM_API_KEY", "••••••••"), "category": "LLM_AGENTS", "description": "API Key de NVIDIA NIM Inference"},
         {"key": "GOOGLE_API_KEY", "value": os.getenv("GOOGLE_API_KEY", "••••••••"), "category": "LLM_AGENTS", "description": "API Key de Google Gemini Pro"},
         {"key": "GROQ_API_KEY", "value": os.getenv("GROQ_API_KEY", "••••••••"), "category": "LLM_AGENTS", "description": "API Key de Groq Llama 3"},
-        {"key": "OLLAMA_BASE_URL", "value": os.getenv("OLLAMA_BASE_URL", "***REMOVED-SECRET***"), "category": "LLM_AGENTS", "description": "URL base de Ollama local"},
+        {"key": "OLLAMA_BASE_URL", "value": os.getenv("OLLAMA_BASE_URL", ""), "category": "LLM_AGENTS", "description": "URL base de Ollama local"},
         {"key": "WAZUH_API_ENDPOINT", "value": "https://192.0.2.17:55000", "category": "SECURITY_AGENTS", "description": "Endpoint API del Manager Wazuh EDR"},
         {"key": "ZEEK_SENSOR_INTERFACE", "value": "eth0", "category": "SECURITY_AGENTS", "description": "Interfaz de red monitoreada por Zeek NIDS"},
         {"key": "AUTHENTIK_URL", "value": org_config.AUTHENTIK_URL, "category": "INTEGRATIONS", "description": "URL Central de Authentik IDP"},

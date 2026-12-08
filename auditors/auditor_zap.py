@@ -176,8 +176,8 @@ def launch_zap_container(container_id: str, db_cache_path: str = "/tmp/zap-cache
                 if response.status_code == 200:
                     print(f"✅ [ZAP-Auditor] ZAP API ready on {container_id}")
                     return container_id, zap_base_url
-            except:
-                pass
+            except requests.RequestException as exc:
+                logger.debug("ZAP API not ready yet (attempt %d/%d): %s", i + 1, max_retries, exc)
             time.sleep(1)
 
         raise ZAPNotAvailableError("ZAP API did not respond in time")

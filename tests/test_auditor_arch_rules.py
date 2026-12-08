@@ -169,6 +169,8 @@ def test_submit_without_busy_guard_only_once_per_template():
     out = [f for f in scan_arch_rules("x.component.html", bad) if f["cve_id"] == "ANGULAR-SUBMIT-NO-BUSY-GUARD"]
     assert len(out) == 1
     assert "ANGULAR-SUBMIT-NO-BUSY-GUARD" not in ids("x.component.html", '<p-button label="Guardar" [loading]="saving()" (onClick)="guardar()"></p-button>')
+    assert "ANGULAR-SUBMIT-NO-BUSY-GUARD" in ids("x.component.html", '<ong-button label="Guardar" (onClick)="guardar()"></ong-button>')
+    assert "ANGULAR-SUBMIT-NO-BUSY-GUARD" not in ids("x.component.html", '<ong-button label="Guardar" [loading]="saving()" (onClick)="guardar()"></ong-button>')
     assert "ANGULAR-SUBMIT-NO-BUSY-GUARD" not in ids("x.component.html", '<button (click)="abrir()">Ver detalle</button>')
 
 

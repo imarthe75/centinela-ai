@@ -618,9 +618,8 @@ def get_provider_models(provider: str, api_key: Optional[str] = None):
     try:
         if "nvidia" in prov:
             models = [
-                "***REMOVED-SECRET***",
-                "meta/llama-3.1-405b-instruct",
                 "meta/llama-3.3-70b-instruct",
+                "meta/llama-3.1-405b-instruct",
                 "mistralai/mistral-large-2-instruct",
                 "nvidia/neva-22b"
             ]
@@ -659,7 +658,7 @@ def get_provider_models(provider: str, api_key: Optional[str] = None):
                 "qwen:latest"
             ]
         else:
-            models = ["***REMOVED-SECRET***", "gemini-1.5-pro-latest"]
+            models = ["meta/llama-3.3-70b-instruct", "gemini-1.5-pro-latest"]
             
         return {"provider": provider, "status": "success", "models": models}
     except Exception as e:

@@ -536,6 +536,8 @@ def run_sonarqube_audit(target_dir: str, asset_id: str = None,
     secret_redaction_status()
     container_local_path = _materialize_host_visible_copy(target_dir, safe_key)
 
+    from core.scan_outcome import ScanOutcome
+    outcome = ScanOutcome("sonarqube", safe_key)
     try:
         scanner_stdout = _run_sonar_scanner(container_local_path, safe_key, project_name)
         ce_task_id = _extract_ce_task_id_from_output(scanner_stdout)
@@ -556,7 +558,9 @@ def run_sonarqube_audit(target_dir: str, asset_id: str = None,
                 deduplication_engine.calculate_fingerprint(asset_id, r["cve_id"], r["url_path"])
                 for r in finding_rows(issues, safe_key)
             }
-            resolved = deduplication_engine.reconcile_resolved_findings(cur, asset_id, "sonarqube", active_fps)
+            resolved = deduplication_engine.reconcile_resolved_findings(
+                cur, asset_id, "sonarqube", active_fps, outcome=outcome
+            )
             if resolved:
                 print(f"🧹 [SonarQube-Auditor] {safe_key}: {resolved} stale issue(s) reconciled as RESOLVED.")
             _persist_marker(cur, asset_id, "success", {

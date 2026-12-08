@@ -104,13 +104,10 @@ def enumerate_subdomains(domain: str) -> List[Dict]:
                         if not any(e["fqdn"] == fqdn for e in found):
                             found.append({"subdomain": prefix, "fqdn": fqdn, "ip": ip})
                             print(f"   ✅ amass: {fqdn} → {ip}")
-                    except Exception:
+                    except socket.gaierror as exc:
                         # DNS resolution failure for a passively-enumerated subdomain (e.g.
-                        # NXDOMAIN) is a routine, expected outcome here, not a bug -- many
-                        # passively-discovered subdomains genuinely have no live DNS record.
-                        # Narrowed from a bare `except:` (which also caught
-                        # KeyboardInterrupt/SystemExit) rather than adding per-subdomain noise.
-                        pass
+                        # NXDOMAIN) is a routine outcome; log at debug without noisy tracebacks.
+                        logger.debug("DNS resolution failed for amass subdomain %s: %s", fqdn, exc)
     except (FileNotFoundError, subprocess.TimeoutExpired) as e:
         print(f"⚠️ [SpiderFoot-OSINT] amass unavailable or timed out for {domain}: {e}")
 

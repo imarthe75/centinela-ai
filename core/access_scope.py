@@ -30,7 +30,7 @@ CACHE_SECONDS = 60
 
 # Routes a restricted user may call. Asset-named routes are checked by name; list routes filter their rows; the rest carry no project data.
 SCOPE_AWARE_PREFIXES = (
-    "/api/inventory", "/api/remediation", "/api/reports/", "/api/gitlab/changes", "/api/gitlab/projects/", "/api/gitlab/branch-diff", "/api/stats",
+    "/api/inventory", "/api/remediation", "/api/findings/groups", "/api/reports/", "/api/gitlab/changes", "/api/gitlab/projects/", "/api/gitlab/branch-diff", "/api/stats",
     "/api/preflight", "/api/checklist-evidence/", "/api/functional-tests/", "/api/quality-gates/check", "/api/vulnerability/",
 )
 NO_PROJECT_DATA = ("/api/health", "/api/manual", "/api/glosario", "/api/auth/status", "/api/config", "/api/llm/models", "/api/coverage",

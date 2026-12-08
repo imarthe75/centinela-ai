@@ -51,8 +51,11 @@ def scan_directory(target_dir: str, timeout: int = 300) -> Optional[List[Dict[st
 
 def run_trivy_config_audit(target_dir: str, asset_id: Optional[str] = None, display_name: str = "") -> List[Dict[str, Any]]:
     """scan -> persist -> reconcile. Without a real asset_id nothing is written."""
+    from core.scan_outcome import ScanOutcome
+    outcome = ScanOutcome(ENGINE, display_name or target_dir)
     findings = scan_directory(target_dir)
     if findings is None:
+        outcome.failed("trivy-config", RuntimeError("trivy config returned unusable output"))
         return []
     if asset_id is None:
         return findings
@@ -66,7 +69,7 @@ def run_trivy_config_audit(target_dir: str, asset_id: Optional[str] = None, disp
                 active.add(deduplication_engine.calculate_fingerprint(asset_id, f["cve_id"], location))
                 deduplication_engine.log_finding_deduplicated(cur, asset_id, f["cve_id"], f["severity"], f["description"], ENGINE,
                                                               url_path=location, open_status="OPEN", preserve_status=True)
-            deduplication_engine.reconcile_resolved_findings(cur, asset_id, ENGINE, active)
+            deduplication_engine.reconcile_resolved_findings(cur, asset_id, ENGINE, active, outcome=outcome)
     except Exception:
         import traceback
         traceback.print_exc()
