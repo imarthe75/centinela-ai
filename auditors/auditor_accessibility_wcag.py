@@ -38,7 +38,9 @@ _ALT_ATTR_RE = re.compile(r"\balt\s*=", re.IGNORECASE)
 # --- 1.3.1 / 4.1.2 Labels: collect every <label for="X"> id in the file, then check form
 # controls against that set. Also accepts aria-label/aria-labelledby as a valid alternative (a
 # real, WCAG-compliant way to label a control without a visible <label> element).
-_LABEL_FOR_RE = re.compile(r'<label\b[^>]*\bfor\s*=\s*["\']([^"\']+)["\']', re.IGNORECASE)
+_LABEL_FOR_RE = re.compile(r'<label\b[^>]*\b(?:html)?for\s*=\s*["\']([^"\']+)["\']', re.IGNORECASE)   # HTML `for`, JSX `htmlFor`
+# Implicit association (HTML spec): a control inside <label>…</label> is labelled by it, no `for`/`id` needed.
+_LABEL_SPAN_RE = re.compile(r"<label\b[^>]*>.*?</label\s*>", re.IGNORECASE | re.DOTALL)
 _FORM_CONTROL_RE = re.compile(
     r'<(input|select|textarea)\b([^>]*)>', re.IGNORECASE
 )
@@ -284,8 +286,15 @@ def audit_wcag_accessibility(file_path: str, content: str) -> List[Dict[str, Any
 
     # --- 1.3.1/4.1.2: form controls without a label
     label_ids = {m.group(1) for m in _LABEL_FOR_RE.finditer(content)}
+    label_spans = [(m.start(), m.end()) for m in _LABEL_SPAN_RE.finditer(content)]
+    line_offsets = [0]
+    for line in lines:
+        line_offsets.append(line_offsets[-1] + len(line) + 1)
     for idx, line in enumerate(lines, 1):
         for m in _FORM_CONTROL_RE.finditer(line):
+            pos = line_offsets[idx - 1] + m.start()
+            if any(start < pos < end for start, end in label_spans):
+                continue
             tag_name, attrs = m.group(1), m.group(2)
             type_m = re.search(r'\btype\s*=\s*["\']?(\w+)', attrs, re.IGNORECASE)
             input_type = (type_m.group(1).lower() if type_m else "text")

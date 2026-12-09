@@ -88,3 +88,14 @@ def test_non_cve_critical_essential_yields_attend():
     )
     assert res["decision"] == "ATTEND"
     assert ssvc_priority(res["decision"]) > ssvc_priority("TRACK_STAR") > ssvc_priority("TRACK")
+
+
+def test_missing_epss_is_declared_and_not_treated_as_poc():
+    # Regresión 2026-12-08: /api/remediation rellenaba EPSS con 0.15, y un CRITICAL sin dato salía como explotación «poc».
+    res = evaluate_ssvc(is_cisa_kev=False, epss_score=None, effective_severity="CRITICAL", cve_id="CVE-2025-0001")
+    assert res["exploitation"] == "none"
+    assert res["epss_known"] is False
+    assert "EPSS sin dato" in res["rationale"]
+    fabricated = evaluate_ssvc(is_cisa_kev=False, epss_score=0.15, effective_severity="CRITICAL", cve_id="CVE-2025-0001")
+    assert fabricated["exploitation"] == "poc"          # lo que producía el valor inventado
+    assert evaluate_ssvc(False, "no-number", "HIGH")["epss_known"] is False

@@ -37,20 +37,28 @@ def _norm_criticality(value: Optional[str]) -> str:
 
 def evaluate_ssvc(
     is_cisa_kev: bool,
-    epss_score: float,
+    epss_score: Optional[float],
     effective_severity: str,
     cve_id: str = "",
     scan_engine: str = "",
     asset_criticality: str = "medium",
     reachability_status: str = "UNKNOWN",
-) -> Dict[str, str]:
+) -> Dict[str, Any]:
     """Evalúa un hallazgo mediante el árbol SSVC determinista.
 
     Retorna dict con `decision` (`ACT` | `ATTEND` | `TRACK_STAR` | `TRACK`), los cuatro puntos de
-    decisión (`exploitation`, `automatability`, `technical_impact`, `mission_prevalence`) y `rationale`.
+    decisión (`exploitation`, `automatability`, `technical_impact`, `mission_prevalence`), `epss_known` y `rationale`.
+
+    `epss_score=None` significa «sin dato todavía» (el enriquecimiento de FIRST EPSS no ha llegado a la fila): no se
+    inventa un valor; cuenta como ausencia de evidencia de explotación y la justificación lo declara («EPSS sin dato»).
+    `reachability_status` desconocido (`UNKNOWN`) no se trata como inalcanzable.
     """
     sev = _norm_severity(effective_severity)
-    epss = max(0.0, min(1.0, float(epss_score or 0.0)))
+    epss_known = epss_score is not None
+    try:
+        epss = max(0.0, min(1.0, float(epss_score))) if epss_known else 0.0
+    except (TypeError, ValueError):
+        epss_known, epss = False, 0.0
     kev = bool(is_cisa_kev)
     reach = str(reachability_status or "UNKNOWN").strip().upper()
     engine = str(scan_engine or "").strip().lower()
@@ -103,8 +111,14 @@ def evaluate_ssvc(
         else:
             decision = "TRACK"
 
+    if kev:
+        exploit_note = " (CISA KEV)"
+    elif not epss_known:
+        exploit_note = " (EPSS sin dato)"
+    else:
+        exploit_note = f" (EPSS={epss:.2f})"
     reasons = [
-        f"explotación={exploitation}" + (" (CISA KEV)" if kev else (f" (EPSS={epss:.2f})" if epss > 0 else "")),
+        f"explotación={exploitation}" + exploit_note,
         f"automatizable={automatability}",
         f"impacto={technical_impact} (sev={sev})",
         f"misión={prevalence}",
@@ -118,6 +132,7 @@ def evaluate_ssvc(
         "automatability": automatability,
         "technical_impact": technical_impact,
         "mission_prevalence": prevalence,
+        "epss_known": epss_known,
         "rationale": "; ".join(reasons),
     }
 

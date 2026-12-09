@@ -86,4 +86,25 @@ describe('Dashboard shell', () => {
     expect(hits('/inventory')).toBe(1)
     expect(hits('/audit/iso27001-report')).toBe(1)        // secondary round also exactly once
   }, 30000)
+
+  it('the header search is wired: Enter opens the remediation queue filtered on the server by that text', async () => {
+    globalThis.__apiCalls = []
+    const { default: Dashboard } = await import('./Dashboard')
+    const { getByRole, container } = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter><Dashboard /></MemoryRouter></QueryClientProvider>)
+    await settle()
+    const box = getByRole('searchbox', { name: /Buscar hallazgos/ })
+    fireEvent.change(box, { target: { value: 'CVE-2024-3094' } })
+    fireEvent.submit(box.closest('form'))
+    await act(async () => { await new Promise((r) => setTimeout(r, 700)) })       // search is debounced 400 ms before the query
+    expect(container.querySelector('[aria-current="page"]').textContent).toContain('Remediación con IA')
+    expect(globalThis.__apiCalls.some((u) => u.includes('/remediation?') && u.includes('search=CVE-2024-3094'))).toBe(true)
+  }, 30000)
+
+  it('breadcrumb links are real buttons inside a labelled nav', async () => {
+    const { default: Dashboard } = await import('./Dashboard')
+    const { getByRole } = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter><Dashboard /></MemoryRouter></QueryClientProvider>)
+    await settle()
+    const crumbs = getByRole('navigation', { name: 'Ruta de navegación' })
+    expect([...crumbs.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Red', 'Mando Regional'])
+  }, 30000)
 })

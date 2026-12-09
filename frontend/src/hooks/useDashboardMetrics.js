@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { useEffect, useState } from 'react'
 import { useQuery, keepPreviousData } from '@tanstack/react-query'
 import { API_BASE } from '../components/dashboard/shared'
 
@@ -25,14 +26,39 @@ export async function downloadReportBlob(path, { openInTab = false } = {}) {
   }
 }
 
-export function useDashboardMetrics({ isAuthenticated, assetFilter, soarCategoryFilter, soarStatusFilter }) {
+// Espera `ms` sin cambios antes de devolver el valor: la búsqueda de la cola SOAR no lanza una consulta por tecla.
+export function useDebouncedValue(value, ms = 400) {
+  const [debounced, setDebounced] = useState(value)
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(value), ms)
+    return () => clearTimeout(t)
+  }, [value, ms])
+  return debounced
+}
+
+// Total real de la cola SOAR que declara el backend (la respuesta es una página de hasta 5000 filas).
+export function remediationTotals(res) {
+  const h = res?.headers || {}
+  const total = Number.parseInt(h['x-total-count'], 10)
+  const shown = Array.isArray(res?.data) ? res.data.length : 0
+  return { total: Number.isFinite(total) ? total : shown, shown, truncated: h['x-truncated'] === 'true' }
+}
+
+export function useDashboardMetrics({ isAuthenticated, assetFilter, soarCategoryFilter, soarStatusFilter,
+                                      soarSeverityFilter, soarAssetCategoryFilter, soarSearch }) {
   const POLL_MS = 20000
+  const search = useDebouncedValue((soarSearch || '').trim())
 
   const fetchCore = async () => {
     const p = new URLSearchParams()
     if (assetFilter) p.set('asset', assetFilter)
     if (soarCategoryFilter && soarCategoryFilter !== 'ALL') p.set('category', soarCategoryFilter)
     if (soarStatusFilter === 'REMEDIADO') p.set('status_scope', 'all')
+    // Filtros aplicados en el servidor sobre TODA la cola (antes se filtraba en el navegador sobre las 5000 filas recibidas).
+    if (soarStatusFilter && soarStatusFilter !== 'ALL') p.set('soar_status', soarStatusFilter)
+    if (soarSeverityFilter && soarSeverityFilter !== 'ALL') p.set('severity', soarSeverityFilter)
+    if (soarAssetCategoryFilter && soarAssetCategoryFilter !== 'ALL') p.set('asset_category', soarAssetCategoryFilter)
+    if (search) p.set('search', search)
     const q = p.toString()
     const remediationQuery = q ? `?${q}` : ''
 
@@ -63,7 +89,7 @@ export function useDashboardMetrics({ isAuthenticated, assetFilter, soarCategory
   }
 
   const coreQuery = useQuery({
-    queryKey: ['dashboard-core', assetFilter, soarCategoryFilter, soarStatusFilter],
+    queryKey: ['dashboard-core', assetFilter, soarCategoryFilter, soarStatusFilter, soarSeverityFilter, soarAssetCategoryFilter, search],
     queryFn: fetchCore,
     enabled: !!isAuthenticated,
     refetchInterval: POLL_MS,

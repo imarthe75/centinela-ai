@@ -17,6 +17,10 @@ backend-tests:
     DB_USER: centinela_test
     DB_PASSWORD: ci_only
     PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+    # The shared lib is a git submodule (relative URL, so the job token can fetch it); the containers get it the same way via
+    # PYTHONPATH=/app/libs/centinela-core (Dockerfile.backend). Without both, every test that imports centinela_core fails to collect.
+    GIT_SUBMODULE_STRATEGY: normal
+    PYTHONPATH: "$CI_PROJECT_DIR/libs/centinela-core"
   cache:
     paths: [.cache/pip]
   script:

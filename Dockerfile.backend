@@ -27,9 +27,12 @@ RUN curl -sfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_
     && echo "${TRIVY_SHA256}  /tmp/trivy.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/trivy.tar.gz -C /usr/local/bin trivy && cp /usr/local/bin/trivy /usr/bin/trivy && rm /tmp/trivy.tar.gz
 
-# Install Nuclei
-RUN curl -sfL https://github.com/projectdiscovery/nuclei/releases/download/v3.11.1/nuclei_3.11.1_linux_amd64.zip -o nuclei.zip \
-    && unzip nuclei.zip && mv nuclei /usr/local/bin/ && cp /usr/local/bin/nuclei /usr/bin/nuclei && rm nuclei.zip
+# Install Nuclei (pinned version + SHA-256 from the release's checksums file)
+ARG NUCLEI_VERSION=3.11.1
+ARG NUCLEI_SHA256=ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6
+RUN curl -sfL "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_amd64.zip" -o /tmp/nuclei.zip \
+    && echo "${NUCLEI_SHA256}  /tmp/nuclei.zip" | sha256sum -c - \
+    && unzip -o /tmp/nuclei.zip nuclei -d /usr/local/bin/ && cp /usr/local/bin/nuclei /usr/bin/nuclei && rm /tmp/nuclei.zip
 
 # Install Syft (pinned version + SHA-256 verification; Grype was dropped 2026-10-12: its DB never existed here and OSV covers the CVEs)
 ARG SYFT_VERSION=1.57.2

@@ -1,7 +1,10 @@
 # Dependency locks (ADR-0008 #6)
 
 `ai.txt` (image `centinela-ai`/`centinela-sentinel`, Python 3.12) and `backend.txt` (image `centinela-backend`, Python 3.12) are the exact
-`pip freeze` of the containers that were running and passing the test suite on 2026-10-05. The Dockerfiles install with `-c locks/<name>.txt`
+`pip freeze` of the containers that were running and passing the test suite (1096 passed) on 2026-12-08, after the migration to
+Python 3.12. That regeneration changed no version: it only dropped what the code no longer installs (Flask, flask-cors, Werkzeug,
+itsdangerous, blinker, removed from `requirements.txt` in ADR-0027) and the Python < 3.11 backports (`tomli`, `exceptiongroup`,
+`async-timeout`). The Dockerfiles install with `-c locks/<name>.txt`
 (constraints), so a rebuild resolves to the same versions instead of whatever PyPI has that day (this is what once produced two different
 versions of the same tool in two images and a semgrep<->cvss resolver loop).
 

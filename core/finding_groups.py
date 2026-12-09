@@ -6,7 +6,7 @@ por `sca-native` y `nuclei`) en un único grupo canónico sin alterar `fingerpri
 """
 import hashlib
 import re
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from core.ssvc import evaluate_ssvc, ssvc_priority
 
@@ -88,6 +88,16 @@ def canonical_group_key(finding: Dict[str, Any]) -> str:
     return f"{family}:{digest}"
 
 
+def _epss_or_none(value: Any) -> Optional[float]:
+    """EPSS como float, o None cuando la fila aún no tiene dato (nunca se inventa un valor)."""
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _effective_sev(finding: Dict[str, Any]) -> str:
     return str(finding.get("real_severity") or finding.get("severity") or "MEDIUM").upper()
 
@@ -102,7 +112,7 @@ def group_findings(findings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         eff_sev = _effective_sev(f)
         ssvc = evaluate_ssvc(
             is_cisa_kev=bool(f.get("is_cisa_kev")),
-            epss_score=float(f.get("epss_score") or 0.0),
+            epss_score=_epss_or_none(f.get("epss_score")),
             effective_severity=eff_sev,
             cve_id=str(f.get("cve_id") or ""),
             scan_engine=str(f.get("scan_engine") or ""),
@@ -132,7 +142,7 @@ def group_findings(findings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 "ssvc_rationale": ssvc["rationale"],
                 "status": str(f.get("status") or "OPEN"),
                 "is_cisa_kev": bool(f.get("is_cisa_kev")),
-                "max_epss_score": float(f.get("epss_score") or 0.0),
+                "max_epss_score": _epss_or_none(f.get("epss_score")),
                 "_primary_score": (_SEV_RANK.get(eff_sev, 0), ssvc_priority(ssvc["decision"])),
             }
             continue
@@ -145,7 +155,8 @@ def group_findings(findings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             entry["engines"].append(engine)
         entry["duplicate_count"] += 1
         entry["is_cisa_kev"] = entry["is_cisa_kev"] or bool(f.get("is_cisa_kev"))
-        entry["max_epss_score"] = max(entry["max_epss_score"], float(f.get("epss_score") or 0.0))
+        known = [x for x in (entry["max_epss_score"], _epss_or_none(f.get("epss_score"))) if x is not None]
+        entry["max_epss_score"] = max(known) if known else None
 
         cand_score = (_SEV_RANK.get(eff_sev, 0), ssvc_priority(ssvc["decision"]))
         if cand_score > entry["_primary_score"]:

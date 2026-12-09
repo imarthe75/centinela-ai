@@ -5,6 +5,7 @@ DB-backed tests run inside ONE transaction that is rolled back (project rule #8)
 import contextlib
 import importlib.util
 import io
+import os
 import unittest
 import zipfile
 from datetime import datetime
@@ -171,7 +172,7 @@ def _data(findings, coverage=None):
 
 
 def _cached(xlsx_bytes, sheet, cell):
-    spec = importlib.util.spec_from_file_location("bts", "/app/scripts/build_triage_seed.py")
+    spec = importlib.util.spec_from_file_location("bts", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "build_triage_seed.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     import tempfile

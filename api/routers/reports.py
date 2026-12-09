@@ -2,6 +2,7 @@
 
 from core import access_scope
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Request, BackgroundTasks, UploadFile, File, Form
+from api.errors import internal_error
 import shutil
 from core import org_config
 from core import agent_ledger
@@ -36,7 +37,8 @@ from fastapi import APIRouter
 router = APIRouter()
 
 
-_DOCS_DIR = "/app/docs-public"
+# Resolved from this file (api/routers/ -> repo root) so it works in the container (/app) and in CI checkouts alike.
+_DOCS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "docs-public")
 
 
 def _serve_doc(filename: str, not_found_detail: str):
@@ -414,7 +416,7 @@ def download_executive_report():
         from fastapi.responses import HTMLResponse
         return HTMLResponse(content=html_content)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 
@@ -882,7 +884,7 @@ Que no aparezcan hallazgos no garantiza conformidad: varios criterios WCAG requi
             print(f"⚠️ WeasyPrint fallback: {e}")
             return HTMLResponse(content=html_content)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 
@@ -1029,7 +1031,7 @@ def download_cmmi_fleet_report():
         from fastapi.responses import HTMLResponse
         return HTMLResponse(content=html_content)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 
@@ -1082,7 +1084,7 @@ def download_cmmi_asset_report(asset_name: str):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 
@@ -1202,7 +1204,7 @@ def download_coverage_report():
         from fastapi.responses import HTMLResponse
         return HTMLResponse(content=html_content)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 
@@ -1294,7 +1296,7 @@ def download_vulnerability_report(vuln_id: str):
         from fastapi.responses import HTMLResponse
         return HTMLResponse(content=html_content)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------
@@ -1491,9 +1493,12 @@ def find_sbom_component(name: str, version: Optional[str] = None):
     "/api/reports/sbom/monitor",
     summary="Monitor continuo sobre SBOMs almacenados",
     description="Evalúa los documentos CycloneDX guardados en `data/sboms/` contra políticas de licencias "
-                "y opcionalmente consulta OSV + KEV/EPSS en vivo (`online=true`). Respeta el alcance por proyecto (ADR-0019).",
+                "y opcionalmente consulta OSV + KEV/EPSS en vivo (`online=true`). Respeta el alcance por proyecto (ADR-0019). "
+                "Cada activo lleva `evaluation_status` (`EVALUADO`, `NO_EVALUADO` si el SBOM no tiene componentes, `PARCIAL` si OSV "
+                "falló para alguno de sus ecosistemas); los SBOM ilegibles se listan en `unreadable_sboms`. Sin violaciones en un "
+                "activo `NO_EVALUADO` no significa que esté limpio.",
     responses={
-        200: {"description": "Resumen por activo de violaciones de licencia y vulnerabilidades detectadas"},
+        200: {"description": "Resumen por activo: estado de evaluación, violaciones de licencia y vulnerabilidades detectadas"},
         403: {"description": "Activo fuera de su alcance"},
     },
 )
@@ -1511,7 +1516,10 @@ _EXPORT_ROWS_SQL = """
            EXISTS (SELECT 1 FROM public.finding_suppressions s WHERE s.fingerprint_hash = v.fingerprint_hash AND s.review_status = 'APPROVED') AS human_approved
       FROM public.vulnerability_log v JOIN public.infra_inventory i ON i.id = v.asset_id
      WHERE i.asset_name = %s AND v.status <> 'RESOLVED'{extra}
-     ORDER BY COALESCE(v.real_severity, v.severity), v.cve_id LIMIT 20000"""
+     ORDER BY CASE UPPER(COALESCE(v.real_severity, v.severity))
+                WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END,
+              v.cve_id
+     LIMIT 20000"""
 
 
 def _export_rows(asset_name: str, extra: str = ""):

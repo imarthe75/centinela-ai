@@ -116,3 +116,19 @@ class TestWCAGAccessibilityAudit(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestImplicitLabels(unittest.TestCase):
+    """Regresión 2026-12-08: un control dentro de <label>…</label> (asociación implícita) y JSX `htmlFor` se reportaban sin etiqueta."""
+
+    def _ids(self, content):
+        return [f["cve_id"] for f in audit_wcag_accessibility("View.jsx", content)]
+
+    def test_wrapped_control_and_htmlfor_are_labelled(self):
+        jsx = ('<label className="x">\n  Nombre\n  <input value={name} onChange={(e) => setName(e.target.value)} />\n</label>\n'
+               '<label htmlFor="rol">Rol</label>\n<select id="rol"></select>\n')
+        self.assertNotIn("WCAG-1.3.1-FORM-CONTROL-NO-LABEL", self._ids(jsx))
+
+    def test_control_outside_any_label_is_still_flagged(self):
+        html = '<label>Nombre</label>\n<input type="text" name="n">\n'
+        self.assertIn("WCAG-1.3.1-FORM-CONTROL-NO-LABEL", self._ids(html))

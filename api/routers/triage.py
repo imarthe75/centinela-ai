@@ -14,6 +14,7 @@ from collections import Counter
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Request
+from api.errors import internal_error
 from fastapi.responses import Response
 from psycopg2.extras import Json
 from pydantic import BaseModel
@@ -42,8 +43,7 @@ def _data(instance: Optional[str], group: str, check_gitlab: bool = True) -> Dic
     except LookupError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
-        logger.error("triage report failed for %s/%s", instance, group, exc_info=True)
-        raise HTTPException(status_code=500, detail=f"No se pudo construir el reporte: {e}")
+        raise internal_error(e, f"triage report {instance}/{group}")
 
 
 def _actor(request: Request, fallback: Optional[str]) -> str:
@@ -99,8 +99,7 @@ def triage_report(group: str, instance: Optional[str] = None):
     try:
         blob = build_workbook(d)
     except Exception as e:
-        logger.error("triage workbook generation failed for %s/%s", instance, group, exc_info=True)
-        raise HTTPException(status_code=500, detail=f"No se pudo generar el libro: {e}")
+        raise internal_error(e, f"triage workbook {instance}/{group}")
     safe = re.sub(r"[^A-Za-z0-9_-]+", "_", d["group"]["group_path"]).strip("_")
     return Response(content=blob, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{safe}_hallazgos_clasificados.xlsx"'})

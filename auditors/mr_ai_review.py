@@ -787,6 +787,7 @@ def run_ai_review(
 
     candidates: List[Dict[str, Any]] = []
     any_response = False
+    reviewed_paths: List[str] = []          # only files whose bundle the provider actually answered
     for bundle in bundles:
         if exec_stats["calls_made"] >= max_calls_budget:
             exec_stats["aborted_reason"] = "call_budget"
@@ -805,6 +806,7 @@ def run_ai_review(
             any_response = True
             exec_stats["consecutive_failures"] = 0
             candidates.extend(parse_hunter_response(raw))
+            reviewed_paths.extend(r["path"] for r in bundle)
         else:
             exec_stats["failures"] += 1
             exec_stats["consecutive_failures"] += 1
@@ -837,8 +839,13 @@ def run_ai_review(
     )
     kept = kept[: int(os.getenv("MR_REVIEW_AI_MAX_COMMENTS", "8"))]
     verified_sugg_count = sum(1 for item in kept if item.get("verified_suggestion"))
+    reviewed_set = set(reviewed_paths)
+    not_reviewed = [r["path"] for r in all_selected if r["path"] not in reviewed_set]
     return {
         "status": "reviewed",
+        # True when the circuit breaker or the call budget stopped the pass before every selected bundle was answered:
+        # the files in `files_not_reviewed` were NOT seen by the model and must not be reported as reviewed.
+        "partial": bool(not_reviewed),
         "candidates": len(candidates),
         "findings": kept,
         "drops": drops,
@@ -847,7 +854,8 @@ def run_ai_review(
         "verified_suggestions": verified_sugg_count,
         "bundles_reviewed": len(bundles),
         "path_rules_applied": [r["name"] for r in path_rules],
-        "files_reviewed": [r["path"] for r in all_selected],
+        "files_reviewed": reviewed_paths,
+        "files_not_reviewed": not_reviewed,
         "behavior_impact": impact,
         "execution_report": exec_stats,
     }

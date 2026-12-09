@@ -118,3 +118,95 @@ class TestFindingGroupsApi(unittest.TestCase):
 
         r_forbidden = self.c.get("/api/findings/groups?asset=GitLab2/fg/secret@main", headers=self.h)
         self.assertEqual(r_forbidden.status_code, 403)
+
+
+class TestFindingGroupsHonestTotals(TestFindingGroupsApi):
+    """Regresión 2026-12-08: el endpoint cortaba en 5000 filas y respondía ese corte como total."""
+
+    def _add_findings(self, n):
+        cur = self.conn.cursor()
+        cur.execute("SELECT id FROM infra_inventory WHERE asset_name = 'GitLab2/fg/allowed@main'")
+        aid = cur.fetchone()[0]
+        for i in range(n):
+            cur.execute("""INSERT INTO vulnerability_log (asset_id, cve_id, severity, description, status, scan_engine, url_path, finding_category)
+                           VALUES (%s, 'SQL-INJECTION', 'HIGH', 'd', 'OPEN', 'sast-native', %s, 'VULNERABILITY')""", (aid, f"mod{i}/q.py:10"))
+
+    def test_output_is_paginated_but_totals_cover_every_open_finding(self):
+        self._add_findings(7)
+        data = self.c.get("/api/findings/groups?limit=2&offset=1", headers=self.h).json()
+        self.assertEqual(data["total_findings"], 9)          # 2 de setUp + 7, todos analizados
+        self.assertEqual(data["total_groups"], 8)            # 1 grupo de secretos + 7 de SQLi en archivos distintos
+        self.assertEqual(len(data["groups"]), 2)
+        self.assertEqual((data["limit"], data["offset"]), (2, 1))
+        self.assertFalse(data["truncated"])
+
+    def test_safety_ceiling_is_declared_not_hidden(self):
+        from api.routers import findings as findings_router
+        self._add_findings(5)
+        with mock.patch.object(findings_router, "GROUPS_MAX_ANALYZED", 3):
+            data = self.c.get("/api/findings/groups", headers=self.h).json()
+        self.assertTrue(data["truncated"])
+        self.assertEqual(data["total_findings"], 3)
+
+    def test_internal_error_is_logged_and_not_leaked(self):
+        with mock.patch("core.finding_groups.group_findings", side_effect=RuntimeError("SELECT password FROM secret_table")), \
+             self.assertLogs("centinela.api", level="ERROR") as logs:
+            r = self.c.get("/api/findings/groups", headers=self.h)
+        self.assertEqual(r.status_code, 500)
+        self.assertNotIn("secret_table", r.text)
+        self.assertIn("referencia", r.json()["detail"])
+        self.assertTrue(any("secret_table" in line for line in logs.output))      # el detalle real queda en el log
+
+    def test_remediation_queue_does_not_invent_epss_or_reachability(self):
+        """Regresión 2026-12-08: COALESCE(epss_score, 0.15) y alcanzabilidad 'REACHABLE' por omisión alimentaban SSVC."""
+        cur = self.conn.cursor()
+        cur.execute("SELECT id FROM infra_inventory WHERE asset_name = 'GitLab2/fg/allowed@main'")
+        aid = cur.fetchone()[0]
+        cur.execute("""INSERT INTO vulnerability_log (asset_id, cve_id, severity, description, status, scan_engine, url_path, finding_category,
+                                                       epss_score, reachability_status)
+                       VALUES (%s, 'CVE-2099-4242', 'CRITICAL', 'd', 'OPEN', 'sca-native', 'pom.xml:1', 'VULNERABILITY', NULL, NULL)""", (aid,))
+        r = self.c.get("/api/remediation", params={"asset": "GitLab2/fg/allowed@main", "status_scope": "all"}, headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        row = [x for x in r.json() if x["cve_id"] == "CVE-2099-4242"][0]
+        self.assertIsNone(row["epss_score"])
+        self.assertEqual(row["reachability_status"], "UNKNOWN")
+        self.assertIn("EPSS sin dato", row["ssvc_rationale"])
+        self.assertIn("explotación=none", row["ssvc_rationale"])
+
+    def test_remediation_queue_declares_real_total_and_filters_server_side(self):
+        """Regresión 2026-12-08: /api/remediation cortaba en 5000 filas sin avisar y la vista filtraba solo esa página."""
+        self._add_findings(6)                                 # 6 × SQL-INJECTION HIGH en archivos distintos
+        cur = self.conn.cursor()
+        cur.execute("SELECT id FROM infra_inventory WHERE asset_name = 'GitLab2/fg/allowed@main'")
+        aid = cur.fetchone()[0]
+        cur.execute("""INSERT INTO vulnerability_log (asset_id, cve_id, severity, description, status, scan_engine, url_path, finding_category)
+                       VALUES (%s, 'CVE-2099-7777', 'CRITICAL', 'd', 'AI_FAILED', 'nuclei', 'x:1', 'VULNERABILITY')""", (aid,))
+        q = {"asset": "GitLab2/fg/allowed@main", "status_scope": "all"}
+        r = self.c.get("/api/remediation", params=dict(q, limit=3), headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(len(r.json()), 3)
+        self.assertEqual(r.headers["x-total-count"], "9")     # 2 de setUp + 6 + 1
+        self.assertEqual(r.headers["x-truncated"], "true")
+        last = self.c.get("/api/remediation", params=dict(q, limit=3, offset=6), headers=self.h)
+        self.assertEqual((len(last.json()), last.headers["x-truncated"]), (3, "false"))
+
+        crit = self.c.get("/api/remediation", params=dict(q, severity="CRITICAL"), headers=self.h)
+        self.assertEqual([x["cve_id"] for x in crit.json()], ["CVE-2099-7777"])
+        failed = self.c.get("/api/remediation", params=dict(q, soar_status="AI_FAILED"), headers=self.h)
+        self.assertEqual(failed.headers["x-total-count"], "1")
+        found = self.c.get("/api/remediation", params=dict(q, search="sql-inj"), headers=self.h)
+        self.assertEqual(found.headers["x-total-count"], "6")
+        literal = self.c.get("/api/remediation", params=dict(q, search="%"), headers=self.h)
+        self.assertEqual(literal.headers["x-total-count"], "0")          # el comodín se escapa: busca un «%» literal
+        code = self.c.get("/api/remediation", params=dict(q, asset_category="INFRA"), headers=self.h)
+        self.assertEqual(code.headers["x-total-count"], "0")             # el activo es un repositorio (CODE)
+        self.assertEqual(self.c.get("/api/remediation", params=dict(q, limit=5001), headers=self.h).status_code, 422)
+
+
+def test_unknown_epss_is_never_invented():
+    base = {"asset_id": "a1", "cve_id": "CVE-2024-1111", "severity": "CRITICAL", "scan_engine": "sca-native", "url_path": "pom.xml:1"}
+    groups = group_findings([dict(base, id="x1", epss_score=None), dict(base, id="x2", epss_score=None)])
+    assert groups[0]["max_epss_score"] is None
+    assert "EPSS sin dato" in groups[0]["ssvc_rationale"]
+    known = group_findings([dict(base, id="x1", epss_score=None), dict(base, id="x2", epss_score=0.3)])
+    assert known[0]["max_epss_score"] == 0.3

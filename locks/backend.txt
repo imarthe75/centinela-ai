@@ -7,9 +7,8 @@ annotated-types==0.8.0
 ansible==10.7.0
 ansible-core==2.17.14
 anyio==4.16.0
-async-timeout==4.0.3
+ast-grep-cli==0.51.0
 attrs==26.1.0
-blinker==1.9.0
 brotli==1.2.1
 certifi==2026.10.23
 cffi==2.1.1
@@ -19,11 +18,9 @@ cryptography==50.0.2
 cssselect2==0.10.1
 cvss==3.6
 distro==1.9.0
+dnspython==2.8.0
 docker==7.2.0
-exceptiongroup==1.3.1
 fastapi==0.162.0
-Flask==3.1.3
-flask-cors==6.0.5
 fonttools==4.65.0
 frozenlist==1.8.0
 google-auth==2.62.1
@@ -40,7 +37,6 @@ hvac==2.4.0
 hypothesis==6.168.5
 idna==3.20
 iniconfig==2.3.1
-itsdangerous==2.2.0
 Jinja2==3.1.6
 jiter==0.18.0
 jsonpatch==1.43
@@ -96,7 +92,6 @@ tenacity==9.1.4
 tiktoken==0.14.0
 tinycss2==1.5.1
 tinyhtml5==2.1.0
-tomli==2.5.0
 truststore==0.10.5
 typing-inspection==0.4.5
 typing_extensions==4.16.0
@@ -107,11 +102,8 @@ uvicorn==0.54.0
 weasyprint==70.0
 webencodings==0.6.1
 websockets==16.1.1
-Werkzeug==3.1.9
+xlsxwriter==3.3.1
 xxhash==4.0.2
 yarl==1.25.1
 zopfli==0.4.3
 zstandard==0.25.0
-dnspython==2.8.0
-XlsxWriter==3.3.1
-ast-grep-cli==0.51.0

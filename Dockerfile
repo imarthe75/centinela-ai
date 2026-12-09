@@ -21,9 +21,12 @@ RUN curl -sfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_
     && echo "${TRIVY_SHA256}  /tmp/trivy.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/trivy.tar.gz -C /usr/local/bin trivy && rm /tmp/trivy.tar.gz
 
-# Install Nuclei
-RUN curl -sfL https://github.com/projectdiscovery/nuclei/releases/download/v3.11.1/nuclei_3.11.1_linux_amd64.zip -o nuclei.zip \
-    && unzip nuclei.zip && mv nuclei /usr/local/bin/ && rm nuclei.zip
+# Install Nuclei (pinned version + SHA-256 from the release's checksums file)
+ARG NUCLEI_VERSION=3.11.1
+ARG NUCLEI_SHA256=ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6
+RUN curl -sfL "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_amd64.zip" -o /tmp/nuclei.zip \
+    && echo "${NUCLEI_SHA256}  /tmp/nuclei.zip" | sha256sum -c - \
+    && unzip -o /tmp/nuclei.zip nuclei -d /usr/local/bin/ && rm /tmp/nuclei.zip
 
 # Install Syft (pinned version + SHA-256 verification; no curl | sh)
 ARG SYFT_VERSION=1.57.2
@@ -32,13 +35,19 @@ RUN curl -sfL "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION
     && echo "${SYFT_SHA256}  /tmp/syft.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/syft.tar.gz -C /usr/local/bin syft && rm /tmp/syft.tar.gz
 
-# Install ffuf
-RUN curl -sfL https://github.com/ffuf/ffuf/releases/download/v2.3.0/ffuf_2.3.0_linux_amd64.tar.gz -o ffuf.tar.gz \
-    && tar -xzf ffuf.tar.gz -C /usr/local/bin ffuf && rm ffuf.tar.gz
+# Install ffuf (pinned version + SHA-256 from the release's checksums file)
+ARG FFUF_VERSION=2.3.0
+ARG FFUF_SHA256=b2a3c725fcb9da175159682f54d6e9149f2905b00d84d155e7efc5d599975ceb
+RUN curl -sfL "https://github.com/ffuf/ffuf/releases/download/v${FFUF_VERSION}/ffuf_${FFUF_VERSION}_linux_amd64.tar.gz" -o /tmp/ffuf.tar.gz \
+    && echo "${FFUF_SHA256}  /tmp/ffuf.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/ffuf.tar.gz -C /usr/local/bin ffuf && rm /tmp/ffuf.tar.gz
 
 # Install Kiterunner
-RUN curl -sfL https://github.com/assetnote/kiterunner/releases/download/v1.0.2/kiterunner_1.0.2_linux_amd64.tar.gz -o kr.tar.gz \
-    && tar -xzf kr.tar.gz -C /usr/local/bin kr && rm kr.tar.gz
+ARG KITERUNNER_VERSION=1.0.2
+ARG KITERUNNER_SHA256=6f0b70aabf747de592445a690281897eebbc45927e9264185d34ffb11637613b
+RUN curl -sfL "https://github.com/assetnote/kiterunner/releases/download/v${KITERUNNER_VERSION}/kiterunner_${KITERUNNER_VERSION}_linux_amd64.tar.gz" -o /tmp/kr.tar.gz \
+    && echo "${KITERUNNER_SHA256}  /tmp/kr.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/kr.tar.gz -C /usr/local/bin kr && rm /tmp/kr.tar.gz
 
 # Install TruffleHog (pinned version + SHA-256 verification; no curl | sh)
 ARG TRUFFLEHOG_VERSION=3.100.1

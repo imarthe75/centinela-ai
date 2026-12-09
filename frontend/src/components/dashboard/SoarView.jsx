@@ -5,7 +5,7 @@ import ReactMarkdown from 'react-markdown'
 import { useDashboard } from './DashboardContext'
 
 export default function SoarView() {
-  const { assetFilter, filteredRemediations, handleDownloadVulnerabilityReport, handleExecuteRemediation, handleViewScript, remediationLog, selectedRemediation, setAssetFilter, setSelectedRemediation, setShowManualModal, setShowReportModal, setSoarAssetCategoryFilter, setSoarCategoryFilter, setSoarSearch, setSoarSeverityFilter, setSoarStatusFilter, soarAssetCategoryFilter, soarCategoryFilter, soarSearch, soarSeverityFilter, soarStatusFilter } = useDashboard()
+  const { assetFilter, filteredRemediations, handleDownloadVulnerabilityReport, handleExecuteRemediation, handleViewScript, remediationLog, remediationTotals, selectedRemediation, setAssetFilter, setSelectedRemediation, setShowManualModal, setShowReportModal, setSoarAssetCategoryFilter, setSoarCategoryFilter, setSoarSearch, setSoarSeverityFilter, setSoarStatusFilter, soarAssetCategoryFilter, soarCategoryFilter, soarSearch, soarSeverityFilter, soarStatusFilter } = useDashboard()
   return (
 <div className="space-y-8">
                 <div className="flex items-center justify-between">
@@ -132,6 +132,11 @@ export default function SoarView() {
 
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
                     <div className={`${selectedRemediation ? 'lg:col-span-7' : 'lg:col-span-12'} space-y-6 transition-all duration-500`}>
+                        {remediationTotals?.truncated && (
+                            <div role="status" className="px-5 py-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 text-amber-300 text-xs font-semibold">
+                                Mostrando los {remediationTotals.shown.toLocaleString('es-MX')} hallazgos más recientes de {remediationTotals.total.toLocaleString('es-MX')} que cumplen los filtros. Usa los filtros o la búsqueda (se aplican sobre todos) para acotar.
+                            </div>
+                        )}
                         {filteredRemediations.length === 0 ? (
                             <div className="flex flex-col items-center justify-center py-32 bg-[#1E293B] rounded-[48px] border border-slate-800 border-dashed">
                                 <ZapOff size={64} className="text-slate-700 mb-6" />

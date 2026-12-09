@@ -5,6 +5,8 @@ import shutil
 import tempfile
 import unittest
 
+from unittest import mock
+
 from auditors import mr_ai_review
 
 
@@ -269,3 +271,24 @@ class TestMrAiReviewEnhancements(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPartialAiCoverage(unittest.TestCase):
+    """Regresión 2026-12-08: con el corte por fallos, `files_reviewed` listaba archivos que el modelo nunca vio."""
+
+    def test_files_not_answered_are_reported_as_not_reviewed(self):
+        changes = [{"new_path": "src/a/one.py", "diff": "@@ -0,0 +1,2 @@\n+x = 1\n+y = 2\n"},
+                   {"new_path": "src/b/two.py", "diff": "@@ -0,0 +1,1 @@\n+z = 3\n"}]
+        answers = iter(['{"hallazgos": []}', None, None])
+        orig = mr_ai_review.bundle_changes
+        mr_ai_review.bundle_changes = lambda ch, max_bundles=1: orig(ch, max_files_per_bundle=1, max_bundles=2)
+        try:
+            with mock.patch.dict("os.environ", {"MR_REVIEW_AI_MAX_FAILURE_STREAK": "1", "MR_REVIEW_AI_MAX_REFUTE": "0"}):
+                res = mr_ai_review.run_ai_review(changes=changes, added_by_file={}, repo_dir=None, deterministic=[],
+                                                 ask=lambda p: next(answers))
+        finally:
+            mr_ai_review.bundle_changes = orig
+        self.assertEqual(res["status"], "reviewed")
+        self.assertTrue(res["partial"])
+        self.assertEqual(res["files_reviewed"], ["src/a/one.py"])
+        self.assertEqual(res["files_not_reviewed"], ["src/b/two.py"])

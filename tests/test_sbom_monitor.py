@@ -121,3 +121,43 @@ class TestSbomMonitorApi(unittest.TestCase):
 
         r403 = self.c.get("/api/reports/sbom/monitor?asset_name=GitLab2/sbom/other", headers=self.h)
         self.assertEqual(r403.status_code, 403)
+
+
+def test_empty_and_unreadable_sboms_are_not_reported_as_clean():
+    """Regresión 2026-12-08: 96 de 161 SBOM vacíos salían «sin violaciones» y los ilegibles se omitían en silencio."""
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "empty.cdx.json").write_text(json.dumps(_sample_cdx("GitLab2/org/empty", [])), encoding="utf-8")
+        (Path(tmp) / "broken.cdx.json").write_text("{not json", encoding="utf-8")
+        res = sbom_monitor.monitor_sboms(sbom_dir=tmp, online=False)
+    assert res["assets_scanned"] == 1
+    assert res["assets_not_evaluated"] == 1 and res["assets_evaluated"] == 0
+    assert res["assets"][0]["evaluation_status"] == "NO_EVALUADO"
+    assert res["unreadable_sboms"] == ["broken.cdx.json"]
+
+
+def test_osv_failure_marks_asset_partial_and_unknown_epss_stays_null():
+    comps = [{"name": "requests", "version": "2.25.0", "purl": "pkg:pypi/requests@2.25.0"},
+             {"name": "lodash", "version": "4.17.20", "purl": "pkg:npm/lodash@4.17.20"}]
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "a.cdx.json").write_text(json.dumps(_sample_cdx("GitLab2/org/a", comps)), encoding="utf-8")
+
+        def osv(deps, eco):
+            if eco == "npm":
+                return None                                   # OSV no respondió para npm
+            return {("requests", "2.25.0"): [{"cve": "CVE-2023-32681", "severity": "HIGH", "fixed_version": "2.31.0"}]}
+
+        with mock.patch("auditors.auditor_sca_dependencies.query_osv_batch", side_effect=osv), \
+             mock.patch("core.threat_intel.get_cisa_kev_set", return_value=set()), \
+             mock.patch("core.threat_intel.get_epss_scores", return_value={}):
+            res = sbom_monitor.monitor_sboms(sbom_dir=tmp, online=True)
+    asset = res["assets"][0]
+    assert res["osv_status"] == "partial_error"
+    assert asset["evaluation_status"] == "PARCIAL" and "npm" in asset["evaluation_note"]
+    assert asset["vulnerabilities"][0]["epss_score"] is None
+    assert res["assets_partial"] == 1
+
+
+def test_online_without_purls_is_not_labelled_offline():
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "e.cdx.json").write_text(json.dumps(_sample_cdx("GitLab2/org/e", [])), encoding="utf-8")
+        assert sbom_monitor.monitor_sboms(sbom_dir=tmp, online=True)["osv_status"] == "no_purls"

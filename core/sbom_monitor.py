@@ -4,15 +4,27 @@ Reevalúa los archivos `.cdx.json` en `data/sboms/` sin re-clonar ni re-escanear
 - Evalúa políticas de licencias (`auditor_licenses.classify_license`).
 - Extrae PURLs por ecosistema (`npm`, `PyPI`, `Maven`, `Go`, `Packagist`).
 - Opcionalmente (`online=True`) consulta `auditor_sca_dependencies.query_osv_batch` y cruza contra
-  CISA KEV / EPSS (`core/threat_intel.py`). En modo rápido (`online=False`, por omisión en API),
-  reporta licencias y vulnerabilidades embebidas en el SBOM si las hubiera.
+  CISA KEV / EPSS (`core/threat_intel.py`). En modo rápido (`online=False`, por omisión en API) solo
+  evalúa licencias e inventario de PURLs: no consulta vulnerabilidades.
+
+Honestidad del resultado (regla 1 de AGENTS.md): cada activo lleva `evaluation_status`:
+  EVALUADO        el SBOM tiene componentes y se evaluó (y, en línea, OSV respondió para todos sus ecosistemas)
+  NO_EVALUADO     el SBOM no tiene componentes (sin manifiesto reconocido, o Syft no encontró nada): «sin violaciones» NO
+                  significa limpio
+  PARCIAL         en línea, OSV falló para al menos un ecosistema del activo: sus vulnerabilidades pueden estar incompletas
+Los archivos `.cdx.json` ilegibles se listan en `unreadable_sboms` (y se registran en el log), nunca se omiten en silencio.
 """
 import json
+import logging
 import os
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote
 
 from auditors import auditor_licenses, sbom_export
+
+logger = logging.getLogger("centinela.sbom_monitor")
+
+EVALUADO, NO_EVALUADO, PARCIAL = "EVALUADO", "NO_EVALUADO", "PARCIAL"
 
 _PURL_ECOSYSTEM = {
     "pypi": "PyPI",
@@ -58,7 +70,12 @@ def _component_license(comp: Dict[str, Any]) -> str:
     return " AND ".join(vals) if vals else ""
 
 
-def _load_sbom_assets(sbom_dir: Optional[str] = None, asset_filter: Optional[str] = None) -> List[Tuple[str, Dict[str, Any]]]:
+def _load_sbom_assets(
+    sbom_dir: Optional[str] = None,
+    asset_filter: Optional[str] = None,
+    unreadable: Optional[List[str]] = None,
+) -> List[Tuple[str, Dict[str, Any]]]:
+    """SBOMs legibles como `(activo, documento)`. Los ilegibles se registran en el log y se añaden a `unreadable`."""
     d = sbom_dir or sbom_export.SBOM_DIR
     if not os.path.isdir(d):
         return []
@@ -70,7 +87,12 @@ def _load_sbom_assets(sbom_dir: Optional[str] = None, asset_filter: Optional[str
         try:
             with open(p, "r", encoding="utf-8") as fh:
                 doc = json.load(fh)
-        except (OSError, ValueError):
+            if not isinstance(doc, dict):
+                raise ValueError("el documento CycloneDX no es un objeto JSON")
+        except (OSError, ValueError) as exc:
+            logger.error("sbom_monitor: SBOM ilegible %s: %s", p, exc, exc_info=True)
+            if unreadable is not None:
+                unreadable.append(fn)
             continue
         asset = next(
             (prop.get("value") for prop in (doc.get("metadata") or {}).get("properties") or []
@@ -124,6 +146,8 @@ def _collect_sbom_entry(
             for cat, pkgs in sorted(license_risks.items())
         ],
         "purls": purls,
+        "evaluation_status": EVALUADO if comps else NO_EVALUADO,
+        "evaluation_note": "" if comps else "SBOM sin componentes: no hay nada que evaluar; no equivale a «sin riesgos».",
         "vulnerabilities": [],
     }
 
@@ -158,7 +182,8 @@ def _enrich_online_osv(asset_entries: List[Dict[str, Any]], by_eco: Dict[str, se
             for v in res.get((pkg, ver), []):
                 cve = v["cve"]
                 is_kev = cve in kev_set
-                epss = float(epss_map.get(cve, 0.0))
+                raw_epss = epss_map.get(cve)
+                epss = float(raw_epss) if raw_epss is not None else None
                 ssvc = evaluate_ssvc(is_kev, epss, v["severity"], cve_id=cve, scan_engine="sca-native")
                 vulns.append({
                     "ecosystem": eco, "package": pkg, "version": ver,
@@ -167,6 +192,11 @@ def _enrich_online_osv(asset_entries: List[Dict[str, Any]], by_eco: Dict[str, se
                     "epss_score": epss, "ssvc_decision": ssvc["decision"],
                 })
         entry["vulnerabilities"] = vulns
+        failed_ecos = sorted({eco for eco, _pkg, _ver in entry["purls"] if osv_by_eco.get(eco) is None})
+        if failed_ecos and entry["evaluation_status"] == EVALUADO:
+            entry["evaluation_status"] = PARCIAL
+            entry["evaluation_note"] = ("OSV no respondió para " + ", ".join(failed_ecos)
+                                        + ": las vulnerabilidades de esos ecosistemas no se consultaron.")
 
     return "partial_error" if any_failed else "ok"
 
@@ -179,7 +209,8 @@ def monitor_sboms(
     allows_fn=None,
 ) -> Dict[str, Any]:
     """Evalúa los SBOMs almacenados contra políticas de licencia y opcionalmente OSV en vivo."""
-    docs = _load_sbom_assets(sbom_dir=sbom_dir, asset_filter=asset_name)
+    unreadable: List[str] = []
+    docs = _load_sbom_assets(sbom_dir=sbom_dir, asset_filter=asset_name, unreadable=unreadable)
     if allows_fn is not None:
         docs = [(a, d) for a, d in docs if allows_fn(a)]
     elif allowed_assets is not None:
@@ -189,7 +220,12 @@ def monitor_sboms(
     by_eco: Dict[str, set] = {}
     asset_entries = [_collect_sbom_entry(asset, doc, online, by_eco) for asset, doc in docs]
 
-    osv_status = _enrich_online_osv(asset_entries, by_eco) if (online and by_eco) else "skipped_offline"
+    if not online:
+        osv_status = "skipped_offline"
+    elif not by_eco:
+        osv_status = "no_purls"
+    else:
+        osv_status = _enrich_online_osv(asset_entries, by_eco)
     for entry in asset_entries:
         entry.pop("purls", None)
 
@@ -197,6 +233,10 @@ def monitor_sboms(
         "mode": "online_osv" if online else "offline_policy",
         "osv_status": osv_status,
         "assets_scanned": len(asset_entries),
+        "assets_evaluated": sum(1 for a in asset_entries if a["evaluation_status"] == EVALUADO),
+        "assets_not_evaluated": sum(1 for a in asset_entries if a["evaluation_status"] == NO_EVALUADO),
+        "assets_partial": sum(1 for a in asset_entries if a["evaluation_status"] == PARCIAL),
+        "unreadable_sboms": unreadable,
         "assets_with_license_violations": sum(1 for a in asset_entries if a["license_violations"]),
         "assets_with_vulnerabilities": sum(1 for a in asset_entries if a["vulnerabilities"]),
         "assets": asset_entries,

@@ -2,6 +2,7 @@
 
 from core import org_config
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Request, BackgroundTasks, UploadFile, File, Form
+from api.errors import internal_error
 import shutil
 from core import agent_ledger
 from typing import List, Dict, Set, Optional, Union, Any
@@ -598,7 +599,7 @@ def wazuh_agent_action(agent_id: str, action: str):
         else:
             raise HTTPException(status_code=400, detail="Invalid action")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 
@@ -641,7 +642,7 @@ def uninstall_wazuh_agent(agent_id: str):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 
@@ -722,7 +723,7 @@ def get_authentik_users():
         raise HTTPException(status_code=504, detail="Authentik tardó demasiado en responder (shell frío).")
     except Exception as e:
         import traceback; traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 
@@ -775,7 +776,7 @@ def update_authentik_user_role(body: UserRoleUpdateModel, request: Request):
         raise HTTPException(status_code=504, detail="Authentik tardó demasiado en responder.")
     except Exception as e:
         import traceback; traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 
@@ -858,4 +859,4 @@ def save_system_config(body: SettingsUpdateModel):
                 """, (item.key, item.value, item.category, item.description))
         return {"status": "success", "message": "Configuración del sistema actualizada correctamente."}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)

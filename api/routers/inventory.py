@@ -3,6 +3,7 @@
 from core import org_config
 from core import access_scope
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Request, BackgroundTasks, UploadFile, File, Form
+from api.errors import internal_error
 import shutil
 from core import agent_ledger
 from typing import List, Dict, Set, Optional, Union, Any
@@ -284,7 +285,7 @@ def add_inventory_item(item: AssetModel):
             "sudoers_instruction": "echo 'centinela-agent ALL=(ALL) NOPASSWD: /usr/bin/wazuh-agent, /usr/sbin/service, /sbin/iptables' | sudo tee /etc/sudoers.d/centinela"
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 @router.post("/api/inventory/source-zip")
@@ -321,7 +322,7 @@ def upload_source_zip(
         raise
     except Exception as e:
         import traceback; traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
     finally:
         try:
             tmp.close()
@@ -367,7 +368,7 @@ def delete_inventory_asset(asset_name: str, confirm: str = ""):
         raise
     except Exception as e:
         import traceback; traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
     uploaded = os.path.join(zip_source_scan.UPLOAD_ROOT, zip_source_scan._slug(asset_name))
     if os.path.isdir(uploaded):
         shutil.rmtree(uploaded, ignore_errors=True)
@@ -743,7 +744,7 @@ def get_asset_deep_details(asset_name: str):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 
@@ -1114,7 +1115,7 @@ fi
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 @router.get("/api/map")
@@ -1129,7 +1130,7 @@ def get_map_data():
             results = cur.fetchall()
             return results
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 @router.get("/api/inventory")
@@ -1210,7 +1211,7 @@ def get_inventory():
             # ADR-0019: a caller restricted to some projects only sees those assets.
             return [row for row in results if access_scope.allows(row["asset_name"])]
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 @router.get("/api/wazuh/agent/{agent_id}/info")
@@ -1290,7 +1291,7 @@ def get_wazuh_agent_info(agent_id: str):
     except json.JSONDecodeError as e:
         raise HTTPException(status_code=502, detail=f"Manager returned invalid JSON: {e}")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 # ---------------------------------------------------------------------------------------------------- agent install one-liner

@@ -4,7 +4,7 @@ import ReactMarkdown from 'react-markdown'
 import { useAuth } from 'react-oidc-context'
 import { OFFLINE_ACCESS } from '../authConfig'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { downloadReportBlob, useDashboardMetrics } from '../hooks/useDashboardMetrics'
+import { downloadReportBlob, remediationTotals, useDashboardMetrics } from '../hooks/useDashboardMetrics'
 import {
   ShieldAlert,
   LayoutDashboard,
@@ -132,6 +132,7 @@ export default function Dashboard() {
   const [inventory, setInventory] = useState([])
   const [riskData, setRiskData] = useState([])
   const [remediationLog, setRemediationLog] = useState([])
+  const [remediationTotalsState, setRemediationTotals] = useState({ total: 0, shown: 0, truncated: false })
   const [healthStatus, setHealthStatus] = useState({ services: [] })
   const [cmmiReport, setCmmiReport] = useState({ overall_cmmi_compliance_rate: null, assets_audit: [] })
   const [isoReport, setIsoReport] = useState({ overall_iso_compliance_rate: null, assets_audit: [] })
@@ -165,6 +166,7 @@ export default function Dashboard() {
   const [assetStatusFilter, setAssetStatusFilter] = useState('ALL') // NEW: ALL, VULNERABLE, ATTACKED
   const [soarSeverityFilter, setSoarSeverityFilter] = useState('ALL')
   const [soarStatusFilter, setSoarStatusFilter] = useState('ALL')
+  const [headerSearch, setHeaderSearch] = useState('')
   const [soarSearch, setSoarSearch] = useState('')
   
   // Modal State
@@ -514,6 +516,9 @@ export default function Dashboard() {
     assetFilter,
     soarCategoryFilter,
     soarStatusFilter,
+    soarSeverityFilter,
+    soarAssetCategoryFilter,
+    soarSearch,
   })
   useEffect(() => {
     const d = coreQuery.data
@@ -525,6 +530,7 @@ export default function Dashboard() {
     setRiskData(Array.isArray(d.resRisk.data) ? d.resRisk.data : [])
     setInventory(Array.isArray(d.resInv.data) ? d.resInv.data : [])
     setRemediationLog(Array.isArray(d.resRem.data) ? d.resRem.data : [])
+    setRemediationTotals(remediationTotals(d.resRem))
     setLastSync(new Date())
   }, [coreQuery.dataUpdatedAt])
   useEffect(() => {
@@ -1152,6 +1158,7 @@ export default function Dashboard() {
     pingResults,
     processedInventory,
     remediationLog,
+    remediationTotals: remediationTotalsState,
     riskData,
     roiStats,
     scriptContent,
@@ -1356,12 +1363,12 @@ export default function Dashboard() {
       <main className="flex-1 overflow-auto bg-[#0A0F1D] relative">
         {/* Top Header */}
         <header className="h-16 border-b border-slate-800 flex items-center justify-between px-8 bg-[#1E293B]/50 backdrop-blur-md sticky top-0 z-20">
-          <div className="flex items-center gap-4 text-xs font-bold text-slate-500 uppercase tracking-widest">
-            <span className="hover:text-white cursor-pointer transition-colors" onClick={() => setCurrentView('dashboard')}>Red</span>
-            <ChevronRight size={14} />
-            <span className="hover:text-[#06B6D4] cursor-pointer transition-colors" onClick={() => setCurrentView('dashboard')}>Mando Regional</span>
-            <ChevronRight size={14} />
-            <span className="text-white uppercase">
+          <nav aria-label="Ruta de navegación" className="flex items-center gap-4 text-xs font-bold text-slate-500 uppercase tracking-widest">
+            <button type="button" className="uppercase tracking-widest hover:text-white transition-colors" onClick={() => setCurrentView('dashboard')}>Red</button>
+            <ChevronRight size={14} aria-hidden="true" />
+            <button type="button" className="uppercase tracking-widest hover:text-[#06B6D4] transition-colors" onClick={() => setCurrentView('dashboard')}>Mando Regional</button>
+            <ChevronRight size={14} aria-hidden="true" />
+            <span className="text-white uppercase" aria-current="page">
               {currentView === 'dashboard' ? 'Dashboard' :
                currentView === 'threat-hunting' ? 'Búsqueda de Amenazas' :
                currentView === 'itdr' ? 'Identidad & ITDR' :
@@ -1373,13 +1380,31 @@ export default function Dashboard() {
                currentView === 'api-tokens' ? 'Tokens API' :
                currentView === 'health' ? 'Salud del Sistema' : currentView}
             </span>
-          </div>
+          </nav>
           
           <div className="flex items-center gap-6">
-            <div className="hidden md:flex items-center gap-2 bg-[#0F172A] px-4 py-2 rounded-lg border border-slate-800">
-              <Search size={14} className="text-slate-500" />
-              <input type="text" placeholder="Buscar incidentes..." className="bg-transparent border-none text-[12px] focus:ring-0 w-48 text-slate-300 font-bold placeholder:text-slate-600" />
-            </div>
+            {/* Busca en la cola de remediación (filtro `search` del servidor: CVE/regla o script, sobre TODOS los hallazgos). */}
+            <form
+              role="search"
+              onSubmit={(e) => {
+                e.preventDefault()
+                setSoarSearch(headerSearch.trim())
+                setCurrentView('soar')
+              }}
+              className="hidden md:flex items-center gap-2 bg-[#0F172A] px-4 py-2 rounded-lg border border-slate-800"
+            >
+              <Search size={14} className="text-slate-500" aria-hidden="true" />
+              <input
+                type="search"
+                value={headerSearch}
+                onChange={(e) => setHeaderSearch(e.target.value)}
+                aria-label="Buscar hallazgos por CVE, regla o script (abre Remediación con IA)"
+                title="Enter: abre Remediación con IA filtrada por este texto"
+                placeholder="Buscar CVE o regla..."
+                maxLength={200}
+                className="bg-transparent border-none text-[12px] focus:ring-0 w-48 text-slate-300 font-bold placeholder:text-slate-600"
+              />
+            </form>
             <button
               onClick={handleDownloadReport}
               className="hidden md:flex items-center gap-2 bg-[#06B6D4]/10 text-[#06B6D4] px-4 py-2 rounded-lg border border-[#06B6D4]/30 hover:bg-[#06B6D4]/20 transition-all font-black text-[12px] uppercase tracking-wider"

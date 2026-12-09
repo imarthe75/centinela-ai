@@ -2,6 +2,7 @@
 
 from core import access_scope
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Request, BackgroundTasks, UploadFile, File, Form
+from api.errors import internal_error
 import shutil
 from core import agent_ledger
 from typing import List, Dict, Set, Optional, Union, Any
@@ -156,7 +157,7 @@ def create_gitlab_autofix_mr(vuln_id: str, project_id: Optional[int] = None):
         res = fixer.auto_fix_vuln(vuln_id, project_id=project_id)
         return res
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 # ========================================================================================
@@ -234,7 +235,7 @@ def trigger_mr_review(project_id: str, mr_iid: int, blocking_severity: str = "HI
     except Exception as e:
         import traceback
         traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 
@@ -375,7 +376,7 @@ def scan_project_branch(project_id: str, branch: str, instance: Optional[str] = 
     except Exception as e:
         import traceback
         traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 @router.post("/api/gitlab/scan-project/{project_id}")
@@ -392,7 +393,7 @@ def trigger_single_project_scan(project_id: str, branch: Optional[str] = None, i
     except Exception as e:
         import traceback
         traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_error(e)
 
 
 # --- change detection: re-analyze only what changed (core/change_detection.py) ---------------------------------------------------

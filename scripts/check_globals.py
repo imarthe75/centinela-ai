@@ -1,7 +1,8 @@
 """Static check: every global name a function uses must exist in its module (or be a builtin). Catches the NameError class of bug that only
 shows up when a rarely-run function finally executes. usage (inside a container): python scripts/check_globals.py module [module...]"""
-import builtins, importlib, symtable, sys
-sys.path.insert(0, "/app")
+import builtins, importlib, os, symtable, sys
+# Repository root (not a hard-coded /app): the same script runs inside the containers and in the CI job ($CI_PROJECT_DIR).
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 bad = 0
 for modname in sys.argv[1:]:
     mod = importlib.import_module(modname)

@@ -562,6 +562,9 @@ class MRReviewer:
             + (f"- Observaciones de IA sobre lógica (no bloquean): **{len(ai_findings)}**"
                f" ({ai_result.get('candidates', 0)} propuestas, {ai_result.get('refuted', 0)} refutadas por una segunda revisión,"
                f" {sum((ai_result.get('drops') or {}).values())} descartadas por no verificarse{relocated_note})\n"
+               + (f"  - ⚠️ Revisión de IA **parcial**: {len(ai_result.get('files_not_reviewed') or [])} archivo(s) no llegaron a "
+                  f"revisarse (el proveedor falló o se agotó el presupuesto de llamadas).\n"
+                  if ai_result.get("partial") else "")
                if ai_result and ai_result.get("status") == "reviewed" else
                ("- Revisión de lógica por IA: sin proveedor disponible en este momento.\n"
                 if ai_result and ai_result.get("status") == "unavailable" else ""))
