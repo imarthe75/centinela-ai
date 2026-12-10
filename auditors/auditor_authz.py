@@ -37,6 +37,7 @@ Checks emitted:
                                        backend has no role enforcement for that resource
   AUTHZ-CLIENT-SIDE-UI-GATE     MEDIUM admin UI shown/hidden by a client-side role check (*ngIf isAdmin)
   AUTHZ-ADMIN-BUNDLE-EXPOSED    LOW    admin components compiled into the SPA bundle, hidden only client-side
+  AUTHZ-OBJECT-WITHOUT-FUNCTION HIGH   mutating object endpoint ({id}) authenticated without role/function gate (BFLA)
 """
 from __future__ import annotations
 
@@ -515,11 +516,54 @@ def _scan_frontend(files_ts_html: List[Tuple[str, str]], backend_has_role_enforc
     return findings
 
 
+_FASTAPI_MUTATE_RE = re.compile(
+    r"""@(?:router|app)\.(post|put|patch|delete)\s*\(\s*["']([^"']*\{[^"']+\}[^"']*)["']""",
+    re.IGNORECASE,
+)
+_FASTAPI_AUTH_DEP_RE = re.compile(
+    r"\b(?:Depends\s*\(\s*(?:get_current_user|current_user|verify_token|verify_jwt|require_auth|auth_user|authenticate)|Security\s*\()",
+    re.IGNORECASE,
+)
+_FASTAPI_ROLE_GATE_RE = re.compile(
+    r"(require_role|require_roles|require_admin|has_role|has_permission|check_role|roles_required|"
+    r"role_required|allowed_roles|is_admin|verify_role|scopes\s*=\s*\[[^\]]+\]|current_user\.role|user\.roles)",
+    re.IGNORECASE,
+)
+
+
+def _scan_fastapi_bfla(files_py: List[Tuple[str, str]]) -> List[dict]:
+    """Detecta endpoints mutantes de FastAPI con parámetro de objeto ({id}) autenticados sin control de función/rol."""
+    out: List[dict] = []
+    for path, content in files_py:
+        if "@router." not in content and "@app." not in content:
+            continue
+        lines = content.splitlines()
+        for m in _FASTAPI_MUTATE_RE.finditer(content):
+            verb = m.group(1).upper()
+            route_path = m.group(2)
+            start_line = content.count("\n", 0, m.start())
+            snippet = "\n".join(lines[start_line:min(len(lines), start_line + 30)])
+            if _FASTAPI_AUTH_DEP_RE.search(snippet) and not _FASTAPI_ROLE_GATE_RE.search(snippet):
+                out.append({
+                    "cve_id": "AUTHZ-OBJECT-WITHOUT-FUNCTION",
+                    "severity": "HIGH",
+                    "file": path,
+                    "line": start_line + 1,
+                    "description": (
+                        f"`{verb} {route_path}` (FastAPI) valida sesión/usuario autenticado y recibe identificador "
+                        f"de objeto en la ruta, pero no verifica rol ni permiso de función (`require_role`/`scopes`): "
+                        f"riesgo de BFLA (API5:2023) por autorización de objeto sin autorización de función."
+                    ),
+                })
+    return out
+
+
 # --------------------------------------------------------------------------- main
 def run_authz_audit(target_dir: str = "/app", asset_id: str = None) -> List[Dict[str, Any]]:
     """Static Broken-Access-Control audit over target_dir. Persists + reconciles when asset_id given."""
     files_java: List[Tuple[str, str]] = []
     files_fe: List[Tuple[str, str]] = []
+    files_py: List[Tuple[str, str]] = []
     for path in _walk(target_dir):
         ext = os.path.splitext(path)[1].lower()
         if ext == ".java":
@@ -528,6 +572,10 @@ def run_authz_audit(target_dir: str = "/app", asset_id: str = None) -> List[Dict
             c = _read(path)
             if c:
                 files_fe.append((path, c))
+        elif ext == ".py":
+            c = _read(path)
+            if c:
+                files_py.append((path, c))
 
     findings: List[dict] = []
 
@@ -686,6 +734,16 @@ def run_authz_audit(target_dir: str = "/app", asset_id: str = None) -> List[Dict
                                + (" **Este endpoint puede devolver datos personales (CURP, correo, etc.) de otras personas: se eleva a CRÍTICO.**" if handles_pii else "")),
             })
 
+        if (write and not ep["annotated"] and not ep.get("commented_out_authz")
+                and re.search(r"\{[^}]+\}", ep["path"]) and decision in (None, "authenticated", "custom")
+                and not ep.get("profile_gated")):
+            findings.append({
+                "cve_id": "AUTHZ-OBJECT-WITHOUT-FUNCTION", "severity": "HIGH", "file": ep["file"], "line": ep["line"],
+                "description": (f"`{ep['method']} {ep['path']}` ({ep['cls']}) es una mutación sobre recurso por identificador "
+                               f"sin `@PreAuthorize`/`@Secured` ni regla de rol en SecurityConfig (solo `{decision or 'ninguna'}`). "
+                               f"Incluso si el servicio comprueba propiedad del objeto, falta autorización de función (BFLA / API5:2023)."),
+            })
+
         if ep["cls"] and ep["cls"] not in _test_ctrl_seen and _TEST_NAME.search(ep["cls"]) and not ep.get("profile_gated"):
             _test_ctrl_seen.add(ep["cls"])
             findings.append({
@@ -735,6 +793,9 @@ def run_authz_audit(target_dir: str = "/app", asset_id: str = None) -> List[Dict
     # ---- front-end
     findings.extend(_scan_frontend(files_fe, backend_role_enforcement))
 
+    # ---- FastAPI object-without-function (BFLA)
+    findings.extend(_scan_fastapi_bfla(files_py))
+
     _persist(findings, target_dir, asset_id)
     return findings
 
@@ -757,6 +818,7 @@ def _persist(findings: List[dict], target_dir: str, asset_id: Optional[str]) -> 
         "AUTHZ-CLIENT-SIDE-ONLY": "Autorización del módulo admin solo en el cliente",
         "AUTHZ-CLIENT-SIDE-UI-GATE": "Función sensible ocultada solo del lado del cliente",
         "AUTHZ-ADMIN-BUNDLE-EXPOSED": "Componentes admin entregados a todos los clientes",
+        "AUTHZ-OBJECT-WITHOUT-FUNCTION": "Endpoint mutante por objeto sin autorización de función (BFLA)",
     }
     try:
         active = set()

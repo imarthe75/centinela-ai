@@ -38,7 +38,7 @@ router = APIRouter()
 
 
 class GitLabScanModel(BaseModel):
-    gitlab_url: Optional[str] = "http://192.0.2.14"
+    gitlab_url: Optional[str] = "http://192.0.2.15"
     token: Optional[str] = ""
     instance: Optional[str] = None
     run_id: Optional[str] = None

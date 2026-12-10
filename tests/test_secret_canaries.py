@@ -12,7 +12,7 @@ from auditors import auditor_master_vulnerabilities as sast
 CANARIES = {
     "properties": ("spring.datasource.password=", "canary-pw-7f3a9c1e"),
     "json": ('{"apiKey": "', "canary-key-41d2b8e5\"}"),
-    "uri": ("jdbc:postgresql://svc:", "canary-uri-9c0e5a73@192.0.2.15/db"),
+    "uri": ("jdbc:postgresql://svc:", "canary-uri-9c0e5a73@192.0.2.16/db"),
     "gitlab_token": ("", "glpat-canaryabcdefghijklmnop"),
     "jwt": ("", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJjYW5hcnkifQ.canarysignature123456"),
     "private_key": ("", "-----BEGIN RSA PRIVATE KEY-----\nMIIEcanaryprivatekeybody\n-----END RSA PRIVATE KEY-----"),

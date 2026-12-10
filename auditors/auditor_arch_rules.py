@@ -14,7 +14,9 @@ import re
 from typing import Any, Dict, List, Optional
 
 _VENDORED_RE = re.compile(r"(\.min\.|\.bundle\.|/assets/plugins/|/vendor/|/node_modules/|/dist/|/build/|/target/)", re.IGNORECASE)
-_TEST_RE = re.compile(r"(\.spec\.ts$|\.test\.ts$|(^|/)src/test/|Test\.java$|Tests\.java$|IT\.java$)")
+_TEST_RE = re.compile(
+    r"(\.spec\.ts$|\.test\.ts$|(^|/)src/test/|(^|/)tests?/|test_[^/]+\.py$|_test\.py$|Test\.java$|Tests\.java$|IT\.java$)"
+)
 
 
 def _line(content: str, idx: int) -> int:
@@ -445,13 +447,124 @@ def _scan_angular_template(file_path: str, content: str) -> List[Dict[str, Any]]
     return out
 
 
+def _normalize_sql_ident(name: str) -> str:
+    cleaned = (name or "").strip().strip('"`[]')
+    if "." in cleaned:
+        cleaned = cleaned.rsplit(".", 1)[-1].strip('"`[]')
+    return cleaned.lower()
+
+
+def _parse_sql_col_list(raw_cols: str) -> tuple:
+    cols = []
+    for part in (raw_cols or "").split(","):
+        c = part.strip()
+        if not c:
+            continue
+        c = re.sub(r"\s+(?:ASC|DESC|NULLS\s+FIRST|NULLS\s+LAST)\b", "", c, flags=re.IGNORECASE).strip()
+        c = c.split("::", 1)[0].strip().strip('"`[]').lower()
+        if c:
+            cols.append(c)
+    return tuple(cols)
+
+
+def _collect_sql_tables(content: str) -> Dict[str, Dict[str, Any]]:
+    tables: Dict[str, Dict[str, Any]] = {}
+    create_re = re.compile(
+        r"\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_.\"`]*)\s*\(",
+        re.IGNORECASE,
+    )
+    for m in create_re.finditer(content):
+        tbl = _normalize_sql_ident(m.group(1))
+        open_idx = m.end() - 1
+        close_idx = _match_close(content, open_idx, "(", ")")
+        if close_idx == -1:
+            continue
+        body = content[open_idx + 1:close_idx]
+        tail = content[close_idx + 1:close_idx + 240]
+        uniq_sets = set()
+        for pk_m in re.finditer(r"\b(?:PRIMARY\s+KEY|UNIQUE)\s*\(([^)]+)\)", body, re.IGNORECASE):
+            cols = _parse_sql_col_list(pk_m.group(1))
+            if cols:
+                uniq_sets.add(frozenset(cols))
+        for line in body.splitlines():
+            col_m = re.match(
+                r"^\s*([A-Za-z_][A-Za-z0-9_\"`]*)\s+(?:(?!CONSTRAINT\b|PRIMARY\b|UNIQUE\b)[A-Za-z_]).*\b(?:PRIMARY\s+KEY|UNIQUE)\b",
+                line,
+                re.IGNORECASE,
+            )
+            if col_m:
+                uniq_sets.add(frozenset([_normalize_sql_ident(col_m.group(1))]))
+        pm = re.match(r"[^;]*?\bPARTITION\s+BY\s+(?:RANGE|LIST|HASH)\s*\(([^)]+)\)", tail, re.IGNORECASE | re.DOTALL)
+        part_cols = set(_parse_sql_col_list(pm.group(1))) if pm else set()
+        tables[tbl] = {"unique_sets": uniq_sets, "partition_cols": part_cols}
+
+    constraint_res = (
+        re.compile(
+            r"\bCREATE\s+UNIQUE\s+INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?[A-Za-z_][A-Za-z0-9_.\"`]*\s+ON\s+(?:ONLY\s+)?([A-Za-z_][A-Za-z0-9_.\"`]*)\s*(?:USING\s+\w+\s*)?\(([^)]+)\)",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\bALTER\s+TABLE\s+(?:ONLY\s+)?([A-Za-z_][A-Za-z0-9_.\"`]*)\s+ADD\s+(?:CONSTRAINT\s+\S+\s+)?(?:UNIQUE|PRIMARY\s+KEY)\s*\(([^)]+)\)",
+            re.IGNORECASE,
+        ),
+    )
+    for pat in constraint_res:
+        for m in pat.finditer(content):
+            tbl = _normalize_sql_ident(m.group(1))
+            cols = _parse_sql_col_list(m.group(2))
+            if tbl in tables and cols:
+                tables[tbl]["unique_sets"].add(frozenset(cols))
+    return tables
+
+
+def _scan_sql_on_conflict(file_path: str, content: str) -> List[Dict[str, Any]]:
+    """Detecta INSERT ... ON CONFLICT sin índice UNIQUE compatible o sin clave de partición."""
+    if not re.search(r"\bON\s+CONFLICT\s*\(", content, re.IGNORECASE):
+        return []
+    tables = _collect_sql_tables(content)
+    if not tables:
+        return []
+    out: List[Dict[str, Any]] = []
+    ins_re = re.compile(
+        r"\bINSERT\s+INTO\s+([A-Za-z_][A-Za-z0-9_.\"`]*)[\s\S]{0,800}?\bON\s+CONFLICT\s*\(([^)]+)\)",
+        re.IGNORECASE,
+    )
+    for m in ins_re.finditer(content):
+        tbl = _normalize_sql_ident(m.group(1))
+        info = tables.get(tbl)
+        conflict_cols = _parse_sql_col_list(m.group(2))
+        if not info or not conflict_cols:
+            continue
+        conflict_set = frozenset(conflict_cols)
+        part_cols = info["partition_cols"]
+        if part_cols and not part_cols.issubset(conflict_set):
+            out.append(_f(
+                "SQL-ON-CONFLICT-NO-UNIQUE", "HIGH", file_path, _line(content, m.start(2)),
+                f"`INSERT INTO {tbl} ... ON CONFLICT ({', '.join(conflict_cols)})` sobre tabla particionada por "
+                f"({', '.join(sorted(part_cols))}) omite la clave de partición: PostgreSQL no permite crear un índice "
+                f"`UNIQUE` sin la clave de partición y `ON CONFLICT` fallará en tiempo de ejecución.",
+            ))
+            continue
+        if conflict_set not in info["unique_sets"]:
+            out.append(_f(
+                "SQL-ON-CONFLICT-NO-UNIQUE", "HIGH", file_path, _line(content, m.start(2)),
+                f"`INSERT INTO {tbl} ... ON CONFLICT ({', '.join(conflict_cols)})` no coincide con ninguna restricción "
+                f"`UNIQUE`, `PRIMARY KEY` o `CREATE UNIQUE INDEX` definida sobre `({', '.join(conflict_cols)})` en el archivo.",
+            ))
+    return out
+
+
 def scan_arch_rules(file_path: str, content: str) -> List[Dict[str, Any]]:
     """Entry point used by scan_sast_code(). Returns [] for vendored/generated/test files and for extensions it does not handle."""
     norm = file_path.replace("\\", "/")
     if _VENDORED_RE.search("/" + norm.lstrip("/")) or _TEST_RE.search(norm):
         return []
+    if norm.endswith(".sql"):
+        return _scan_sql_on_conflict(file_path, content)
+    if norm.endswith(".py"):
+        return _scan_sql_on_conflict(file_path, content)
     if norm.endswith(".java"):
-        return _scan_java_arch(file_path, content)
+        return _scan_java_arch(file_path, content) + _scan_sql_on_conflict(file_path, content)
     if norm.endswith(".ts") and not norm.endswith(".d.ts"):
         return _scan_angular_ts(file_path, content)
     if norm.endswith(".component.html") or norm.endswith(".html"):

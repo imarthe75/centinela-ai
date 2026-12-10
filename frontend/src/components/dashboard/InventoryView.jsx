@@ -541,7 +541,7 @@ export default function InventoryView() {
                                             </span>
                                         </td>
                                         <td className="p-4 font-mono text-xs text-[#06B6D4]">
-                                            {group.interfaces[0]?.endpoint || '192.0.2.17'}
+                                            {group.interfaces[0]?.endpoint || '192.0.2.18'}
                                         </td>
                                         <td className="p-4 text-xs font-bold">
                                             {String(group.status).toLowerCase() === 'active' || pingResults[group.name]?.ping_ok ? (

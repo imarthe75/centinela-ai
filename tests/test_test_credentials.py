@@ -175,12 +175,14 @@ class TestAuthzScopeAndLoginUi(unittest.TestCase):
     def test_scope_and_browser_login_are_stored_and_listed_without_secrets(self):
         v, a = FakeVault(), "http://app.example.test/"
         tc.set_app_config(a, "http://app.example.test/api", None, client=v,
-                          login_ui={"url": "http://app.example.test/login", "routes": ["http://app.example.test/home", " "], "submit_selector": "#go"},
+                          login_ui={"url": "http://app.example.test/login", "routes": ["http://app.example.test/home", " "], "submit_selector": "#go",
+                                    "logout_selector": " #salir "},
                           authz={"endpoints": ["/usuario/all", "/admin/config"], "openapi_url": "http://app.example.test/v3/api-docs", "admin_only": ["*/admin/*"]})
         d = tc.describe(a, client=v)
         self.assertEqual(d["authz"], {"endpoints": ["/usuario/all", "/admin/config"], "openapi_url": "http://app.example.test/v3/api-docs", "admin_only": ["*/admin/*"]})
         self.assertEqual(d["login_ui"]["routes"], ["http://app.example.test/home"])
         raw = tc.read_raw(a, client=v)
+        self.assertEqual(raw["login_ui"]["logout_selector"], "#salir")             # what auditor_runtime_session passes to the worker
         self.assertEqual(raw["access_model"]["admin_only"], ["*/admin/*"])          # the exact shape auditor_authz_dast reads
 
     def test_bad_scope_input_is_rejected(self):
@@ -194,14 +196,14 @@ class TestAuthzScopeAndLoginUi(unittest.TestCase):
 class TestUrlOnlyApplications(unittest.TestCase):
     """Applications registered only as a URL/endpoint (no repository)."""
     def test_vault_key_is_url_safe_and_stable(self):
-        for name in ("http://192.0.2.12/fe-app-qa/auth/login", "GitLab2/grupo-a/x/y@develop", "https://api.example.test:8443/v1/"):
+        for name in ("http://192.0.2.13/fe-app-qa/auth/login", "GitLab2/grupo-a/x/y@develop", "https://api.example.test:8443/v1/"):
             k = tc.vault_key(name)
             self.assertRegex(k, r"^[A-Za-z0-9._@-]+$")
             self.assertEqual(k, tc.vault_key(name))
         self.assertNotEqual(tc.vault_key("http://a.test/x"), tc.vault_key("http://a.test/y"))
 
     def test_credentials_of_a_url_asset_roundtrip_under_the_slug_path(self):
-        v, a = FakeVault(), "http://192.0.2.12/fe-app-qa/auth/login"
+        v, a = FakeVault(), "http://192.0.2.13/fe-app-qa/auth/login"
         tc.upsert_role(a, "Oficial de Partes", "o@example.test", "pw", client=v)
         self.assertTrue(all("//" not in p and ":" not in p for p in v.store))
         self.assertEqual(tc.describe(a, client=v)["roles"][0]["name"], "Oficial de Partes")

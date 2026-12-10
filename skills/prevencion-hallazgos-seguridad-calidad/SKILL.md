@@ -1,6 +1,6 @@
 ---
 name: prevencion-hallazgos-seguridad-calidad
-description: Cómo escribir código, configuración, migraciones, contenedores y pipelines que nazcan sin vulnerabilidades ni incidencias de calidad, con trazabilidad a las reglas que reporta el escáner de la organización (Centinela) y a ISO 27001 / CMMI V3.0. Úsala siempre que escribas o revises código backend (Spring Boot, Python), frontend (Angular, React, TypeScript), SQL, Dockerfile, Kubernetes, Terraform o CI; antes de entregar un cambio; y cuando un reporte de seguridad cite un identificador de regla (AUTHZ-*, CONFIG-*, JPA-*, WCAG-*, SQL-*, SCA-*, WSTG-*…) y haya que saber cómo corregirlo. No hace falta tener ni conocer el escáner.
+description: "Cómo escribir código, configuración, migraciones, contenedores y pipelines que nazcan sin vulnerabilidades ni incidencias de calidad, con trazabilidad a las reglas que reporta el escáner de la organización (Centinela) y a ISO 27001 / CMMI V3.0. Úsala siempre que escribas o revises código backend (Spring Boot, Python), frontend (Angular, React, TypeScript), SQL, Dockerfile, Kubernetes, Terraform o CI; antes de entregar un cambio; y cuando un reporte de seguridad cite un identificador de regla (AUTHZ-*, CONFIG-*, JPA-*, WCAG-*, SQL-*, SCA-*, WSTG-*…) y haya que saber cómo corregirlo. No hace falta tener ni conocer el escáner."
 ---
 
 # Código sin hallazgos: seguridad y calidad desde la primera línea

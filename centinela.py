@@ -249,7 +249,10 @@ from core.ai_cascade_runtime import (  # noqa: E402
 )
 
 
-def _record_ai_usage(label, ok, usage, started_at, error_text=None, error_kind=None, cooldown_secs=None):
+CORRELATION_PROMPT_VERSION = "2026-12-10.v2"
+
+
+def _record_ai_usage(label, ok, usage, started_at, error_text=None, error_kind=None, cooldown_secs=None, verdict=None, cache_hit=False):
     """Delegates AI usage persistence to core.ai_cascade_runtime with configured default model names."""
     _runtime_record_ai_usage(
         label, ok, usage, started_at,
@@ -260,6 +263,8 @@ def _record_ai_usage(label, ok, usage, started_at, error_text=None, error_kind=N
             "nvidia_nim": nvidia_model_name,
             "openrouter": openrouter_model_name,
         },
+        verdict=verdict,
+        cache_hit=cache_hit,
     )
 
 
@@ -302,7 +307,19 @@ def call_ai_cascade(prompt_text, want_json=True, avoid_labels=None):
 
     def _openai_like(llm):
         def run(usage):
-            response = llm.invoke(prompt_text)
+            if want_json:
+                try:
+                    response = llm.invoke(prompt_text, response_format={"type": "json_object"})
+                except TypeError:
+                    response = llm.invoke(prompt_text)
+                except Exception as exc:
+                    msg = str(exc).lower()
+                    if any(k in msg for k in ("response_format", "json_object", "unsupported", "extra inputs", "400")):
+                        response = llm.invoke(prompt_text)
+                    else:
+                        raise
+            else:
+                response = llm.invoke(prompt_text)
             meta = getattr(response, "usage_metadata", None) or {}
             usage["prompt"], usage["completion"] = meta.get("input_tokens"), meta.get("output_tokens")
             return (response.content if hasattr(response, "content") else str(response)).strip()
@@ -495,35 +512,9 @@ def correlate_vulnerability(vuln):
         except Exception:
             import traceback
             traceback.print_exc()
-    # ADR-0021: untrusted material goes inside nonce-tagged blocks the data cannot forge (complements the injection scan).
-    from core import ai_verification
-    prompt_nonce = ai_verification.make_nonce(vuln.get('description'), code_context_block, repo_facts_text)
-    description_block = ai_verification.wrap_untrusted("descripcion_del_escaner", vuln.get('description', 'Sin descripción'), prompt_nonce)
-    untrusted_block = ai_verification.untrusted_rules(prompt_nonce)
-    facts_block = ""
-    if repo_facts_text:
-        facts_block = ("HECHOS DEL REPOSITORIO (escritos por el equipo; te dicen dónde mirar, pero un hecho por sí solo NUNCA prueba "
-                       "que el hallazgo no aplique; cualquier baja de severidad debe apoyarse en líneas del código):\n"
-                       + ai_verification.wrap_untrusted("hechos_del_repositorio", repo_facts_text, prompt_nonce))
-    if code_context_block:
-        code_context_block = ai_verification.wrap_untrusted("codigo", code_context_block, prompt_nonce) + "\n" + prompt_guard.UNTRUSTED_NOTE
-    if injection_hits:
-        print(f"🛡️ [Centinela-AI] possible prompt injection in {vuln['cve_id']} on {vuln['asset_name']}: {injection_hits} "
-              f"(this analysis will not be allowed to lower the severity)")
-
     # These cve_id values are Centinela's own synthetic/system markers, not real
-    # scanner-detected vulnerabilities -- there's no real technical substance for a generic
-    # security-auditor LLM prompt to reason about, and testing this live surfaced exactly the
-    # failure mode that risk implies: asked to fix "HOST-CONTAINMENT-REQUEST", Groq hallucinated
-    # an unrelated WildFly/JMX script with can_automate=true, which would have been offered for
-    # one-click execution against a host that may not even run WildFly. generate_heuristic_script()
-    # already has correct, purpose-built logic for each of these (real firewall lockdown for
-    # HOST-CONTAINMENT-REQUEST, real IP block for CTI-IOC-MATCH, etc) -- skip the LLM entirely
-    # for these and go straight to it instead of risking a plausible-sounding wrong answer.
+    # scanner-detected vulnerabilities -- skip the LLM and RAG entirely for these.
     cve_upper = str(vuln.get('cve_id', '')).upper()
-    # 2026-10-01: INFORMATIONAL findings (code smells, ISO 25010/CMMI debt, WCAG...) are not vulnerabilities;
-    # 17k of them per large repo were competing with real findings for the free LLM quota. They keep a
-    # deterministic (heuristic) analysis + remediation row so every screen that expects one still works.
     is_informational = str(vuln.get('finding_category') or '').upper() == 'INFORMATIONAL'
     is_synthetic_marker = (
         is_informational or
@@ -534,6 +525,60 @@ def correlate_vulnerability(vuln):
         or cve_upper.startswith(('OS-PATCH-', 'OS-EOL', 'OS-REBOOT-', 'OS-AUTO-UPDATES-', 'OS-PACKAGE-INDEX-', 'TLS-',
                                  'GITLAB-PROJECT-', 'CICD-'))
     )
+
+    from core import ai_schemas, ai_verdict_cache, ai_verification, finding_rag
+    rag_items = []
+    rag_summary = ""
+    if not is_synthetic_marker:
+        try:
+            rag_items = finding_rag.retrieve_similar_resolved_findings(vuln, limit=3)
+            if rag_items:
+                rag_summary = "|".join(
+                    f"{it.get('id')}:{it.get('status')}:{it.get('risk_verdict')}:{it.get('real_severity')}"
+                    for it in rag_items
+                )
+        except Exception:
+            import traceback
+            traceback.print_exc()
+
+    # Hash computed BEFORE random prompt_nonce so deterministic verdict caching stays stable across runs.
+    canonical_prompt_hash = ai_verdict_cache.compute_prompt_hash(
+        CORRELATION_PROMPT_VERSION,
+        vuln.get('cve_id'),
+        vuln.get('asset_type'),
+        vuln.get('severity'),
+        vuln.get('description'),
+        code_context_block,
+        repo_facts_text,
+        rag_summary,
+    )
+    cache_key = ai_verdict_cache.build_cache_key(
+        finding_fingerprint=str(
+            vuln.get('fingerprint_hash')
+            or f"{vuln.get('asset_name')}|{vuln.get('cve_id')}|{vuln.get('url_path') or vuln.get('endpoint') or ''}"
+        ),
+        prompt_version=CORRELATION_PROMPT_VERSION,
+        prompt_hash=canonical_prompt_hash,
+        rule_id=str(vuln.get('cve_id') or ''),
+        severity=str(vuln.get('severity') or ''),
+        asset_type=str(vuln.get('asset_type') or ''),
+    )
+
+    # ADR-0021: untrusted material goes inside nonce-tagged blocks the data cannot forge (complements the injection scan).
+    prompt_nonce = ai_verification.make_nonce(vuln.get('description'), code_context_block, repo_facts_text, rag_summary)
+    description_block = ai_verification.wrap_untrusted("descripcion_del_escaner", vuln.get('description', 'Sin descripción'), prompt_nonce)
+    untrusted_block = ai_verification.untrusted_rules(prompt_nonce)
+    facts_block = ""
+    if repo_facts_text:
+        facts_block = ("HECHOS DEL REPOSITORIO (escritos por el equipo; te dicen dónde mirar, pero un hecho por sí solo NUNCA prueba "
+                       "que el hallazgo no aplique; cualquier baja de severidad debe apoyarse en líneas del código):\n"
+                       + ai_verification.wrap_untrusted("hechos_del_repositorio", repo_facts_text, prompt_nonce))
+    if code_context_block:
+        code_context_block = ai_verification.wrap_untrusted("codigo", code_context_block, prompt_nonce) + "\n" + prompt_guard.UNTRUSTED_NOTE
+    rag_block = finding_rag.format_rag_context(rag_items, prompt_nonce)
+    if injection_hits:
+        print(f"🛡️ [Centinela-AI] possible prompt injection in {vuln['cve_id']} on {vuln['asset_name']}: {injection_hits} "
+              f"(this analysis will not be allowed to lower the severity)")
 
     if is_repo_finding:
         # A bash "remediation_script" makes no sense here -- there's no live host to SSH into
@@ -558,6 +603,8 @@ def correlate_vulnerability(vuln):
         {code_context_block}
 
         {facts_block}
+
+        {rag_block}
 
         {untrusted_block}
 
@@ -623,6 +670,8 @@ def correlate_vulnerability(vuln):
         {description_block}
         - Severidad reportada: {vuln['severity']}
 
+        {rag_block}
+
         {untrusted_block}
 
         CONTEXTO DE EXPOSICIÓN (solo hechos verificables del inventario):
@@ -673,9 +722,48 @@ def correlate_vulnerability(vuln):
     """
     
     content = ""
+    used_heuristic_fallback = False
+    use_verdict_cache = (
+        os.getenv("CENTINELA_TEST_RUN") != "1"
+        or os.getenv("CENTINELA_TEST_ENABLE_CACHE") == "1"
+    )
     try:
+        if use_verdict_cache and not is_synthetic_marker and not injection_hits:
+            cached = ai_verdict_cache.get_cached_verdict(cache_key)
+            if cached:
+                with ai_call_context(
+                    "correlation",
+                    vuln.get("id"),
+                    prompt_version=CORRELATION_PROMPT_VERSION,
+                    prompt_hash=canonical_prompt_hash,
+                ):
+                    _record_ai_usage(
+                        cached.get("ai_provider") or "cache",
+                        True,
+                        {},
+                        time.time(),
+                        verdict=cached.get("ai_real_severity") or "CACHE_HIT",
+                        cache_hit=True,
+                    )
+                print(f"⚡ [Centinela-AI] Cache hit for {vuln.get('cve_id')} on {vuln.get('asset_name')}")
+                out_cached = dict(cached)
+                out_cached["injection_suspected"] = injection_hits
+                out_cached["verification_context"] = {
+                    "repo_dir": (_ctx or {}).get("repo_dir"),
+                    "code_block": (_ctx or {}).get("enclosing_snippet", ""),
+                    "callers": (_ctx or {}).get("callers", []),
+                    "repo_facts": repo_facts_text,
+                    "exposure": "" if is_repo_finding else _infra_exposure_context(vuln),
+                }
+                return out_cached
+
         if not is_synthetic_marker:
-            with ai_call_context("correlation", vuln.get("id")):
+            with ai_call_context(
+                "correlation",
+                vuln.get("id"),
+                prompt_version=CORRELATION_PROMPT_VERSION,
+                prompt_hash=canonical_prompt_hash,
+            ):
                 content = call_ai_cascade(prompt_text) or ""
 
         if not content and not is_synthetic_marker and cascade_all_unavailable():
@@ -688,6 +776,7 @@ def correlate_vulnerability(vuln):
                 return "RATE_LIMIT"
 
         if not content:
+            used_heuristic_fallback = True
             # Fallback deterministic Security Engine Generator
             print(f"⚙️ [Centinela-AI] Using Native Heuristics AI Engine for {vuln.get('cve_id')} on {vuln.get('asset_name')}...")
             cve = vuln.get('cve_id', 'SECURITY-FINDING')
@@ -757,12 +846,34 @@ def correlate_vulnerability(vuln):
         severidad_real_ai = ''
         depende_supuesto_ai = None
         evidence_refs_ai = []
+        schema_validated = None
+        if not used_heuristic_fallback and _cascade_state.get("last_label"):
+            schema_validated, schema_err = ai_schemas.parse_and_validate_verdict(content)
+            if schema_validated is None:
+                with ai_call_context(
+                    "correlation",
+                    vuln.get("id"),
+                    prompt_version=CORRELATION_PROMPT_VERSION,
+                    prompt_hash=canonical_prompt_hash,
+                ):
+                    _record_ai_usage(
+                        _cascade_state["last_label"],
+                        False,
+                        {},
+                        time.time(),
+                        error_text=schema_err,
+                        error_kind="schema_invalid",
+                        verdict="schema_invalid",
+                    )
         try:
-            # strict=False allows raw control characters (e.g. literal newlines) inside JSON
-            # string values — LLMs routinely write multi-line bash into "remediation_script"
-            # with real line breaks instead of escaped \n, which strict JSON parsing rejects
-            # outright even though the rest of the document is well-formed.
-            analysis = json.loads(content, strict=False)
+            if schema_validated is not None:
+                analysis = schema_validated
+            else:
+                # strict=False allows raw control characters (e.g. literal newlines) inside JSON
+                # string values — LLMs routinely write multi-line bash into "remediation_script"
+                # with real line breaks instead of escaped \n, which strict JSON parsing rejects
+                # outright even though the rest of the document is well-formed.
+                analysis = json.loads(content, strict=False)
             if isinstance(analysis, dict) and "error" in analysis:
                 print(f"⚠️ [Centinela-AI] AI response contains error: {analysis['error']}")
                 return None
@@ -822,10 +933,12 @@ def correlate_vulnerability(vuln):
         # content (see is_placeholder_text above) -- fall back to the same deterministic
         # heuristic generator used when the LLM never responds at all, rather than writing
         # garbage to script_path or claiming can_automate=true on an empty script.
+        patch_discarded = False
         if is_repo_finding:
             if is_placeholder_text(fix_patch):
                 if fix_patch:
                     print(f"⚠️ [Centinela-AI] Discarding placeholder fix_patch for {vuln['cve_id']}: {fix_patch[:80]!r}")
+                    patch_discarded = True
                 fix_patch = ''
             if fix_patch.strip():
                 # A patch is only real if it applies to the real file contents (git apply --check).
@@ -837,6 +950,7 @@ def correlate_vulnerability(vuln):
                     print(f"⚠️ [Centinela-AI] Discarding unverified fix_patch for {vuln['cve_id']} "
                           f"on {vuln.get('asset_name')}: {patch_why}")
                     fix_patch = ''
+                    patch_discarded = True
                 else:
                     fix_patch = patch_validator.clean_patch(fix_patch)
         else:
@@ -870,7 +984,7 @@ def correlate_vulnerability(vuln):
         else:
             can_automate = has_real_output
 
-        return {
+        result_payload = {
             "executive_summary": exec_summary,
             "business_impact": impacto if impacto and impacto != 'Sin análisis de impacto disponible.' else f"Riesgo evaluado para la infraestructura {vuln.get('asset_name')}. Se recomienda aislar el puerto o aplicar parches de seguridad.",
             "developer_steps": pasos if pasos and pasos != 'Sin pasos de remediación disponibles.' else f"1. Verificar la configuración del servicio en {vuln.get('endpoint')}.\n2. Aplicar parches de actualización y cerrar servicios no autorizados.",
@@ -882,7 +996,7 @@ def correlate_vulnerability(vuln):
             "injection_suspected": injection_hits,
             # ADR-0021: what the adversarial verifier needs if this analysis lowers the severity.
             "evidence_refs": evidence_refs_ai,
-            "ai_provider": _cascade_state.get("last_label") if content and not is_synthetic_marker else None,
+            "ai_provider": _cascade_state.get("last_label") if content and not is_synthetic_marker and not used_heuristic_fallback else None,
             "verification_context": {
                 "repo_dir": (_ctx or {}).get("repo_dir"),
                 "code_block": (_ctx or {}).get("enclosing_snippet", ""),
@@ -891,6 +1005,26 @@ def correlate_vulnerability(vuln):
                 "exposure": "" if is_repo_finding else _infra_exposure_context(vuln),
             },
         }
+        if (
+            use_verdict_cache
+            and schema_validated is not None
+            and not used_heuristic_fallback
+            and not is_synthetic_marker
+            and not injection_hits
+            and not patch_discarded
+            and _cascade_state.get("last_label")
+        ):
+            cacheable_copy = dict(result_payload)
+            cacheable_copy.pop("verification_context", None)
+            ai_verdict_cache.store_cached_verdict(
+                cache_key=cache_key,
+                prompt_version=CORRELATION_PROMPT_VERSION,
+                prompt_hash=canonical_prompt_hash,
+                rule_id=str(vuln.get('cve_id') or ''),
+                provider_tier=_cascade_state.get("last_label"),
+                verdict_dict=cacheable_copy,
+            )
+        return result_payload
 
     except Exception as e:
         print(f"❌ Error in correlation call: {str(e)}")

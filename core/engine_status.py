@@ -37,6 +37,8 @@ REGISTRY: Dict[str, tuple] = {
     "dns-security": ("DNS y autenticación de correo", "on_demand", None, "sin dominios públicos registrados: no hay nada que auditar (decisión del dueño, 12-oct-2026)"),
     "wcag-render": ("Accesibilidad renderizada (axe)", "scheduled", 7, "solo la página de entrada"),
     "authz-dast": ("Control de acceso dinámico (multi-rol)", "on_demand", None, "requiere credenciales multi-rol en Vault"),
+    "idp-config": ("Configuración del proveedor de identidad (Authentik)", "on_demand", None, "requiere AUTHENTIK_API_TOKEN de una cuenta de servicio de solo lectura"),
+    "runtime-session-idle": ("Cierre de sesión por inactividad (espera real)", "on_demand", None, "requiere RUNTIME_IDLE_PROBE_MINUTES > 0 y credenciales de prueba"),
     "runtime-session": ("Sesión en navegador (consola, datos personales, 401/403)", "on_demand", None, "requiere credenciales de prueba por perfil (Vault)"),
     "smart-tests": ("Pruebas funcionales (centinela-smart-tests)", "on_demand", None, "solo fallos de control de acceso enviados por centinela-smart-tests"),
     "dependency-probe": ("Dependencias externas de la configuración", "scheduled", 3, "solo escribe si una dependencia declarada no responde"),

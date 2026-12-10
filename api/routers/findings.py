@@ -240,11 +240,11 @@ def get_runtime_alerts():
                            CASE
                                WHEN r.rule_name LIKE 'ZEEK%' THEN 'Red interna / Sensor Zeek'
                                WHEN r.rule_name LIKE 'ITDR%' THEN 'Proveedor de identidad (Authentik)'
-                               WHEN r.rule_name LIKE 'EBPF%' THEN 'Kernel Servidor Centinela (192.0.2.17)'
-                               ELSE 'Servidor Centinela-AI (192.0.2.17)'
+                               WHEN r.rule_name LIKE 'EBPF%' THEN 'Kernel Servidor Centinela (192.0.2.18)'
+                               ELSE 'Servidor Centinela-AI (192.0.2.18)'
                            END
                        ) as asset_name,
-                       COALESCE(i.endpoint, '192.0.2.17') as endpoint
+                       COALESCE(i.endpoint, '192.0.2.18') as endpoint
                 FROM public.runtime_alerts r
                 LEFT JOIN public.infra_inventory i ON r.asset_id = i.id
                 WHERE r.rule_name NOT IN (

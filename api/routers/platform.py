@@ -255,6 +255,22 @@ def probe_ai_tokens():
     return ai_status.probe_live()
 
 
+@router.get(
+    "/api/ai-tokens/eval-metrics",
+    summary="Métricas continuas de evaluación de veredictos IA",
+    description=(
+        "Devuelve la evaluación continua por proveedor, modelo y versión de prompt (tasa de éxito, "
+        "errores schema_invalid, hits de caché y concordancia con el dataset dorado humano)."
+    ),
+)
+def get_ai_eval_metrics(rules_created_by_prefix: str = "seed:proyecto-a_Hallazgos"):
+    """Consulta métricas de evaluación de IA y dataset dorado humano (solo lectura)."""
+    from core import db_manager
+    from scripts.eval_ai_verdicts import compute_eval_metrics
+    with db_manager.get_db_cursor() as cur:
+        return compute_eval_metrics(cur, prefix_filter=rules_created_by_prefix)
+
+
 _health_cache = {"ts": 0.0, "data": None}
 
 _health_compute_lock = _threading.Lock()
@@ -461,7 +477,7 @@ def _compute_system_health():
             return res, lat
 
         def check_wazuh_manager():
-            return check_http("https://192.0.2.17:55000", timeout=2)
+            return check_http("https://192.0.2.18:55000", timeout=2)
 
         def check_containment_status():
             w_status = check_wazuh_manager()
@@ -801,10 +817,10 @@ def get_system_config():
         {"key": "GOOGLE_API_KEY", "value": os.getenv("GOOGLE_API_KEY", "••••••••"), "category": "LLM_AGENTS", "description": "API Key de Google Gemini Pro"},
         {"key": "GROQ_API_KEY", "value": os.getenv("GROQ_API_KEY", "••••••••"), "category": "LLM_AGENTS", "description": "API Key de Groq Llama 3"},
         {"key": "OLLAMA_BASE_URL", "value": os.getenv("OLLAMA_BASE_URL", ""), "category": "LLM_AGENTS", "description": "URL base de Ollama local"},
-        {"key": "WAZUH_API_ENDPOINT", "value": "https://192.0.2.17:55000", "category": "SECURITY_AGENTS", "description": "Endpoint API del Manager Wazuh EDR"},
+        {"key": "WAZUH_API_ENDPOINT", "value": "https://192.0.2.18:55000", "category": "SECURITY_AGENTS", "description": "Endpoint API del Manager Wazuh EDR"},
         {"key": "ZEEK_SENSOR_INTERFACE", "value": "eth0", "category": "SECURITY_AGENTS", "description": "Interfaz de red monitoreada por Zeek NIDS"},
         {"key": "AUTHENTIK_URL", "value": org_config.AUTHENTIK_URL, "category": "INTEGRATIONS", "description": "URL Central de Authentik IDP"},
-        {"key": "GITLAB_URL", "value": os.getenv("GITLAB_URL", "http://192.0.2.14"), "category": "INTEGRATIONS", "description": "URL de Instancia GitLab/Gitea"},
+        {"key": "GITLAB_URL", "value": os.getenv("GITLAB_URL", "http://192.0.2.15"), "category": "INTEGRATIONS", "description": "URL de Instancia GitLab/Gitea"},
         {"key": "AUTO_REMEDIATION_ENABLED", "value": "true", "category": "POLICY_RULES", "description": "Auto-remediación autónoma de parches sin confirmación previa"},
         {"key": "SLA_CRITICAL_HOURS", "value": "1", "category": "POLICY_RULES", "description": "SLA máximo para remediación de hallazgos CRÍTICOS (Horas)"},
         {"key": "SCAN_CRON_SCHEDULE", "value": "0 2 * * *", "category": "POLICY_RULES", "description": "Cron para escaneo recurrente SAST/SCA nocturno"}

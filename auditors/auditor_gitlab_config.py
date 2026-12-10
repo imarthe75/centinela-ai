@@ -306,7 +306,7 @@ class _Api:
 def audit_project(project: Dict[str, Any], repo_dir: Optional[str], gitlab_url: Optional[str] = None,
                   token: Optional[str] = None) -> Dict[str, Any]:
     """Returns {"findings": [...], "complete": bool, "not_evaluated": [...]}."""
-    api = _Api(gitlab_url or os.getenv("GITLAB_URL", "http://192.0.2.14"), token or os.getenv("GITLAB_TOKEN", ""))
+    api = _Api(gitlab_url or os.getenv("GITLAB_URL", "http://192.0.2.15"), token or os.getenv("GITLAB_TOKEN", ""))
     pid = project["id"]
     not_eval: List[str] = []
     prot = api.get(f"/projects/{pid}/protected_branches")

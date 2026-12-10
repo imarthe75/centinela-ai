@@ -49,7 +49,7 @@ def _seed_test_assets(_core_schema):
     assets = [
         ("GitLab/proyecto-g/frontend/frontend-proyecto-g", "GitLab-Repo", "http://gitlab.test/proyecto-g/frontend/frontend-proyecto-g"),
         ("GitLab/otros/proyecto-de-prueba", "GitLab-Repo", "http://gitlab.test/otros/proyecto-de-prueba"),
-        ("servidor-de-pruebas", "SERVER", "192.0.2.27"),
+        ("servidor-de-pruebas", "SERVER", "192.0.2.28"),
     ]
     with db_manager.get_db_cursor() as cur:
         ids = {}

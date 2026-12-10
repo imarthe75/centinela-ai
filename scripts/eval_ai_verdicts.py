@@ -74,20 +74,109 @@ def summarize(rows):
     }
 
 
+def compute_eval_metrics(cur, prefix_filter="seed:proyecto-a_Hallazgos"):
+    """Métricas continuas de evaluación IA: reglas humanas, dataset dorado y desempeño por proveedor/prompt_version."""
+    rows = labelled_findings(cur, prefix_filter)
+    cur.execute(
+        "SELECT count(*) FILTER (WHERE review_status IN ('APPROVED','REJECTED')), "
+        "count(*) FILTER (WHERE review_status='PENDING') "
+        "FROM finding_suppressions WHERE created_by='centinela-ai'"
+    )
+    reviewed, pending = cur.fetchone()
+    cur.execute("SELECT count(*) FROM vulnerability_log WHERE risk_verdict='ANALYST_OVERRIDDEN'")
+    overridden = cur.fetchone()[0]
+    res = summarize(rows)
+    res.update(
+        suppressions_reviewed_by_a_person=reviewed,
+        suppressions_pending=pending,
+        analyst_overridden=overridden,
+    )
+
+    cur.execute(
+        """SELECT count(*) FILTER (WHERE active),
+                  count(*) FILTER (WHERE active AND expected_verdict = 'CONFIRMED'),
+                  count(*) FILTER (WHERE active AND expected_verdict = 'FALSE_POSITIVE'),
+                  count(*) FILTER (WHERE active AND expected_verdict = 'CONDITIONAL')
+           FROM public.ai_gold_dataset"""
+    )
+    g_total, g_conf, g_fp, g_cond = cur.fetchone()
+
+    cur.execute(
+        """SELECT g.expected_verdict, v.risk_verdict
+           FROM public.ai_gold_dataset g
+           JOIN public.vulnerability_log v
+             ON (g.vuln_id IS NOT NULL AND v.id = g.vuln_id)
+             OR (g.vuln_id IS NULL AND v.fingerprint_hash = g.finding_fingerprint)
+           WHERE g.active = true AND v.risk_verdict IS NOT NULL"""
+    )
+    gold_matched = 0
+    gold_agreed = 0
+    for expected, actual in cur.fetchall():
+        gold_matched += 1
+        exp = str(expected or "").upper()
+        act = str(actual or "").upper()
+        if exp == "FALSE_POSITIVE" and act in ("CONFIRMED_NO_RISK", "DOWNGRADED"):
+            gold_agreed += 1
+        elif exp == "CONFIRMED" and act not in ("CONFIRMED_NO_RISK",):
+            gold_agreed += 1
+        elif exp == "CONDITIONAL" and act == "CONDITIONAL":
+            gold_agreed += 1
+
+    cur.execute(
+        """SELECT tier,
+                  COALESCE(model, ''),
+                  COALESCE(prompt_version, 'legacy'),
+                  COUNT(*),
+                  COUNT(*) FILTER (WHERE ok),
+                  COUNT(*) FILTER (WHERE cache_hit),
+                  COUNT(*) FILTER (WHERE error_kind = 'schema_invalid'),
+                  ROUND(AVG(latency_ms)::numeric, 1)
+           FROM public.ai_provider_usage
+           WHERE ts >= NOW() - INTERVAL '30 days'
+           GROUP BY tier, COALESCE(model, ''), COALESCE(prompt_version, 'legacy')
+           ORDER BY COUNT(*) DESC, tier ASC"""
+    )
+    by_provider = []
+    for tier, model, pv, total_calls, ok_calls, cache_hits, schema_invalid, avg_ms in cur.fetchall():
+        by_provider.append(
+            {
+                "tier": tier,
+                "model": model,
+                "prompt_version": pv,
+                "total_calls": int(total_calls),
+                "ok_calls": int(ok_calls),
+                "cache_hits": int(cache_hits),
+                "schema_invalid": int(schema_invalid),
+                "avg_latency_ms": float(avg_ms) if avg_ms is not None else None,
+                "ok_rate_pct": round(100.0 * ok_calls / total_calls, 1) if total_calls else None,
+            }
+        )
+
+    res["gold_dataset"] = {
+        "active_total": int(g_total or 0),
+        "expected_breakdown": {
+            "CONFIRMED": int(g_conf or 0),
+            "FALSE_POSITIVE": int(g_fp or 0),
+            "CONDITIONAL": int(g_cond or 0),
+        },
+        "matched_findings": gold_matched,
+        "agreement_pct": round(100.0 * gold_agreed / gold_matched, 1) if gold_matched else None,
+        "small_sample": int(g_total or 0) < SMALL_SAMPLE,
+    }
+    res["provider_metrics_30d"] = by_provider
+    return res
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rules-created-by-prefix", default="seed:proyecto-a_Hallazgos")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
     with db_manager.get_db_cursor() as cur:
-        rows = labelled_findings(cur, a.rules_created_by_prefix)
-        cur.execute("SELECT count(*) FILTER (WHERE review_status IN ('APPROVED','REJECTED')), count(*) FILTER (WHERE review_status='PENDING') "
-                    "FROM finding_suppressions WHERE created_by='centinela-ai'")
-        reviewed, pending = cur.fetchone()
-        cur.execute("SELECT count(*) FROM vulnerability_log WHERE risk_verdict='ANALYST_OVERRIDDEN'")
-        overridden = cur.fetchone()[0]
-    res = summarize(rows)
-    res.update(suppressions_reviewed_by_a_person=reviewed, suppressions_pending=pending, analyst_overridden=overridden)
+        res = compute_eval_metrics(cur, prefix_filter=a.rules_created_by_prefix)
+    reviewed = res["suppressions_reviewed_by_a_person"]
+    pending = res["suppressions_pending"]
+    overridden = res["analyst_overridden"]
     if a.json:
         print(json.dumps(res, indent=2, ensure_ascii=False))
         return

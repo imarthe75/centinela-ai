@@ -473,7 +473,7 @@ def download_asset_report(asset_name: str, format: str = "pdf"):
                         "id": v_row["asset_id"],
                         "asset_name": asset_name,
                         "asset_type": "Repositorio / Código Fuente",
-                        "endpoint": f"http://192.0.2.14/{asset_name}",
+                        "endpoint": f"http://192.0.2.15/{asset_name}",
                         "status": "ACTIVE",
                         "criticality": "HIGH",
                         "last_audit": datetime.now()

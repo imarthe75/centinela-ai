@@ -93,7 +93,7 @@ def scan_url(asset_id, url):
     print(f"🌐 [Auditor-Ext] Scanning URL: {url}")
     found_vulns = False
 
-    # 0. OWASP WSTG v4.2 / ASVS v4.0 Native Posture & Perimeter Audit (Zero Brute-Force)
+    # 0. OWASP WSTG v4.2 / ASVS 5.0 Native Posture & Perimeter Audit (Zero Brute-Force)
     if WSTG_AVAILABLE:
         try:
             print(f"🛡️ [Auditor-Ext] Starting OWASP WSTG Perimeter Audit on {url}...")
@@ -380,7 +380,7 @@ def scan_appserver(asset_id, endpoint):
 
     # Real bug fixed here: nmap returns returncode 0 whether the target genuinely has 0 open
     # ports OR the host is completely unreachable (DNS failure, no route to host, firewalled) --
-    # confirmed live: "nmap ... 192.0.2.19" (a real host with "No route to host" confirmed via a
+    # confirmed live: "nmap ... 192.0.2.20" (a real host with "No route to host" confirmed via a
     # direct TCP test) prints "Note: Host seems down... 0 hosts up" with exit code 0, and a
     # bogus target like "remote-agent" prints "Failed to resolve... 0 hosts scanned", also exit
     # code 0. `if nm_result.returncode == 0: open_ports = [...]` treated both cases identically
@@ -496,6 +496,16 @@ def _run_runtime_session(asset_id, endpoint):
         logging.getLogger(__name__).error("runtime-session audit failed for asset %s", asset_id, exc_info=True)
 
 
+def _run_idp_config(asset_id, endpoint, asset_name):
+    """Authentik configuration audit (MFA, passwords, lockout, session and token lifetimes). No-op without AUTHENTIK_API_TOKEN or
+    when the asset is not the Authentik host."""
+    try:
+        from auditors import auditor_idp_config
+        auditor_idp_config.run(asset_id, endpoint, asset_name)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).error("idp-config audit failed for asset %s", asset_id, exc_info=True)
+
 def handle_asset_discovered(data):
     """Dispatch the asset's scanners, then stamp `last_audit` (URL assets were never stamped, so
     the dashboard showed deployed frontends as never audited despite being scanned every cycle)."""
@@ -522,6 +532,7 @@ def _dispatch_asset_scan(data):
         return
     auditor_api_fuzz.run_for_asset(asset_id, endpoint)      # no-op unless the endpoint is an opted-in SCHEMATHESIS_TARGETS entry
     auditor_nuclei_dast.run_for_asset(asset_id, endpoint)   # no-op unless the endpoint is an opted-in NUCLEI_DAST_TARGETS entry
+    _run_idp_config(asset_id, endpoint, data.get("name", ""))   # no-op unless AUTHENTIK_API_TOKEN is set and this is the Authentik host
     
     if a_type == 'IP':
         scan_ip(asset_id, endpoint)

@@ -511,7 +511,7 @@ def reconcile_resolved_findings(cur, asset_id: str, scan_engine: str, active_fin
     findings it simply didn't get around to checking, since it wouldn't call this at all in that
     case (call sites only invoke this after a scan completes without raising).
 
-    `url_origin` (e.g. "http://192.0.2.16:8080") scopes the reconciliation to findings whose url_path is that
+    `url_origin` (e.g. "http://192.0.2.17:8080") scopes the reconciliation to findings whose url_path is that
     origin or lives under it. Required by any engine that scans ONE asset in several independent calls (one
     per web port): without it, the call for port 8080 saw none of port 80's findings in its active set and
     marked them all RESOLVED, so a server's findings flapped open/resolved on every cycle (2026-09-23).

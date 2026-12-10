@@ -153,7 +153,7 @@ export default function AgentModal() {
                                             <div className="w-10 h-10 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-400 text-lg">⚙️</div>
                                             <div>
                                                 <p className="text-white font-bold text-sm">Archivo de Configuración Directo (`ossec.conf`)</p>
-                                                <p className="text-[12px] text-slate-500">Pre-configurado con Manager IP: <span className="text-[#06B6D4] font-bold">192.0.2.17</span> y Puerto TCP: <span className="text-[#06B6D4] font-bold">1514</span></p>
+                                                <p className="text-[12px] text-slate-500">Pre-configurado con Manager IP: <span className="text-[#06B6D4] font-bold">192.0.2.18</span> y Puerto TCP: <span className="text-[#06B6D4] font-bold">1514</span></p>
                                             </div>
                                         </div>
                                         <button

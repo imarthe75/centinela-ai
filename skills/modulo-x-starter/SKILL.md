@@ -1,6 +1,6 @@
 ---
 name: modulo-x-starter
-description: Receta de punta a punta para crear un «Módulo X» estándar sobre el Starter (catálogo o entidad con alta, búsqueda paginada, consulta, edición, cambio de estatus, borrado lógico recuperable, auditoría y permisos) en base de datos, backend Spring Boot y frontend Angular/PrimeNG. Úsala cuando se pida un módulo nuevo completo o solo una de sus capas siguiendo el estándar del Starter, o para escribir el prompt que se le da a una herramienta de IA para generarlo.
+description: "Receta de punta a punta para crear un «Módulo X» estándar sobre el Starter (catálogo o entidad con alta, búsqueda paginada, consulta, edición, cambio de estatus, borrado lógico recuperable, auditoría y permisos) en base de datos, backend Spring Boot y frontend Angular/PrimeNG. Úsala cuando se pida un módulo nuevo completo o solo una de sus capas siguiendo el estándar del Starter, o para escribir el prompt que se le da a una herramienta de IA para generarlo."
 ---
 
 # Módulo X sobre el Starter

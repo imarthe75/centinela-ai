@@ -53,7 +53,7 @@ def get_wazuh_manager_ip():
         s.close()
         return ip
     except Exception:
-        return "192.0.2.17"
+        return "192.0.2.18"
 
 
 def install_wazuh_agent_background(endpoint: str, user: str, password: Optional[str] = None, ssh_key: Optional[str] = org_config.SSH_DEFAULT_KEY, asset_name: Optional[str] = None):

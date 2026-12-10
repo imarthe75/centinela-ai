@@ -91,7 +91,7 @@ function Modal({ assetName, onClose }) {
               <p className="text-[11px] text-amber-400/70 font-black uppercase tracking-widest break-all">{assetName}</p>
             </div>
           </div>
-          <button onClick={onClose} className="text-slate-500 hover:text-white"><X size={26} /></button>
+          <button onClick={onClose} aria-label="Cerrar" title="Cerrar" className="text-slate-500 hover:text-white"><X size={26} /></button>
         </div>
 
         <div className="p-6 overflow-y-auto space-y-6 text-xs">
@@ -106,34 +106,36 @@ function Modal({ assetName, onClose }) {
             <section className="space-y-3">
               <h4 className="text-white font-black uppercase tracking-wider text-[11px]">1. Aplicativo</h4>
               <div className="grid grid-cols-2 gap-3">
-                <div className="col-span-2"><span className={label}>URL base del aplicativo o de su API</span>
-                  <input className={input} value={editable.base_url} onChange={e => setCfg({ ...editable, base_url: e.target.value })} placeholder="http://servidor/api" /></div>
-                <div className="col-span-2"><span className={label}>URL del inicio de sesión (API)</span>
-                  <input className={input} value={editable.login.url || ''} onChange={e => setLogin('url', e.target.value)} placeholder="http://servidor/api/auth/login" /></div>
-                <div><span className={label}>Método</span>
-                  <select className={input} value={editable.login.method} onChange={e => setLogin('method', e.target.value)}><option>POST</option><option>PUT</option></select></div>
-                <div><span className={label}>Formato del cuerpo</span>
-                  <select className={input} value={editable.login.body} onChange={e => setLogin('body', e.target.value)}><option value="json">JSON</option><option value="form">Formulario</option></select></div>
-                <div><span className={label}>Campo del usuario</span><input className={input} value={editable.login.username_field} onChange={e => setLogin('username_field', e.target.value)} /></div>
-                <div><span className={label}>Campo de la contraseña</span><input className={input} value={editable.login.password_field} onChange={e => setLogin('password_field', e.target.value)} /></div>
-                <div><span className={label}>Encabezado de la respuesta con el token (si no viene en el cuerpo)</span>
-                  <input className={input} value={editable.login.token_header || ''} onChange={e => setLogin('token_header', e.target.value)} placeholder="Authorization" /></div>
-                <div><span className={label}>O bien, ruta JSON del token en el cuerpo</span>
-                  <input className={input} value={editable.login.token_json_path} onChange={e => setLogin('token_json_path', e.target.value)} placeholder="access_token  ·  data.token" /></div>
+                <div className="col-span-2"><label htmlFor="tc-cred-1" className={label}>URL base del aplicativo o de su API</label>
+                  <input id="tc-cred-1" className={input} value={editable.base_url} onChange={e => setCfg({ ...editable, base_url: e.target.value })} placeholder="http://servidor/api" /></div>
+                <div className="col-span-2"><label htmlFor="tc-cred-2" className={label}>URL del inicio de sesión (API)</label>
+                  <input id="tc-cred-2" className={input} value={editable.login.url || ''} onChange={e => setLogin('url', e.target.value)} placeholder="http://servidor/api/auth/login" /></div>
+                <div><label htmlFor="tc-cred-3" className={label}>Método</label>
+                  <select id="tc-cred-3" className={input} value={editable.login.method} onChange={e => setLogin('method', e.target.value)}><option>POST</option><option>PUT</option></select></div>
+                <div><label htmlFor="tc-cred-4" className={label}>Formato del cuerpo</label>
+                  <select id="tc-cred-4" className={input} value={editable.login.body} onChange={e => setLogin('body', e.target.value)}><option value="json">JSON</option><option value="form">Formulario</option></select></div>
+                <div><label htmlFor="tc-cred-5" className={label}>Campo del usuario</label><input id="tc-cred-5" className={input} value={editable.login.username_field} onChange={e => setLogin('username_field', e.target.value)} /></div>
+                <div><label htmlFor="tc-cred-6" className={label}>Campo de la contraseña</label><input id="tc-cred-6" className={input} value={editable.login.password_field} onChange={e => setLogin('password_field', e.target.value)} /></div>
+                <div><label htmlFor="tc-cred-7" className={label}>Encabezado de la respuesta con el token (si no viene en el cuerpo)</label>
+                  <input id="tc-cred-7" className={input} value={editable.login.token_header || ''} onChange={e => setLogin('token_header', e.target.value)} placeholder="Authorization" /></div>
+                <div><label htmlFor="tc-cred-8" className={label}>O bien, ruta JSON del token en el cuerpo</label>
+                  <input id="tc-cred-8" className={input} value={editable.login.token_json_path} onChange={e => setLogin('token_json_path', e.target.value)} placeholder="access_token  ·  data.token" /></div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <div className="col-span-2"><span className={label}>Pantalla de inicio de sesión (la que ve el usuario en el navegador)</span>
-                  <input className={input} value={editable.ui.url || ''} onChange={e => setUi('url', e.target.value)} placeholder="http://servidor/app/auth/login" /></div>
-                <div className="col-span-2"><span className={label}>Rutas a visitar después de entrar (una URL por línea)</span>
-                  <textarea rows={3} className={input} value={(editable.ui.routes || []).join('\n')} onChange={e => setUi('routes', lines(e.target.value))} placeholder="http://servidor/app/bandeja" /></div>
-                <div className="col-span-2"><span className={label}>Endpoints de la API a comparar entre perfiles (una ruta por línea, relativa a la URL base)</span>
-                  <textarea rows={3} className={input} value={(editable.authz.endpoints || []).join('\n')} onChange={e => setAuthz('endpoints', lines(e.target.value))} placeholder="/usuario/servidor-publico/1" /></div>
-                <div><span className={label}>URL de OpenAPI/Swagger (opcional)</span>
-                  <input className={input} value={editable.authz.openapi_url || ''} onChange={e => setAuthz('openapi_url', e.target.value)} placeholder="http://servidor/v3/api-docs" />
+                <div className="col-span-2"><label htmlFor="tc-cred-9" className={label}>Pantalla de inicio de sesión (la que ve el usuario en el navegador)</label>
+                  <input id="tc-cred-9" className={input} value={editable.ui.url || ''} onChange={e => setUi('url', e.target.value)} placeholder="http://servidor/app/auth/login" /></div>
+                <div className="col-span-2"><label htmlFor="tc-cred-10" className={label}>Rutas a visitar después de entrar (una URL por línea)</label>
+                  <textarea id="tc-cred-10" rows={3} className={input} value={(editable.ui.routes || []).join('\n')} onChange={e => setUi('routes', lines(e.target.value))} placeholder="http://servidor/app/bandeja" /></div>
+                <div className="col-span-2"><label htmlFor="tc-cred-11" className={label}>Selector CSS del botón «Cerrar sesión» (opcional; sin él se busca por el texto «Cerrar sesión», «Salir», «Logout»)</label>
+                  <input id="tc-cred-11" className={input} value={editable.ui.logout_selector || ''} onChange={e => setUi('logout_selector', e.target.value)} placeholder="#btn-salir  ·  [data-testid=logout]" /></div>
+                <div className="col-span-2"><label htmlFor="tc-cred-12" className={label}>Endpoints de la API a comparar entre perfiles (una ruta por línea, relativa a la URL base)</label>
+                  <textarea id="tc-cred-12" rows={3} className={input} value={(editable.authz.endpoints || []).join('\n')} onChange={e => setAuthz('endpoints', lines(e.target.value))} placeholder="/usuario/servidor-publico/1" /></div>
+                <div><label htmlFor="tc-cred-13" className={label}>URL de OpenAPI/Swagger (opcional)</label>
+                  <input id="tc-cred-13" className={input} value={editable.authz.openapi_url || ''} onChange={e => setAuthz('openapi_url', e.target.value)} placeholder="http://servidor/v3/api-docs" />
                   <button disabled={busy || !editable.authz.openapi_url} onClick={readOpenapi} className="mt-2 px-3 py-1.5 rounded-lg border border-slate-700 text-slate-300 hover:text-white disabled:opacity-40">Leer perfiles del OpenAPI</button></div>
-                <div><span className={label}>Rutas solo para administradores (una por línea)</span>
-                  <textarea rows={2} className={input} value={(editable.authz.admin_only || []).join('\n')} onChange={e => setAuthz('admin_only', lines(e.target.value))} placeholder="*/admin/*" /></div>
+                <div><label htmlFor="tc-cred-14" className={label}>Rutas solo para administradores (una por línea)</label>
+                  <textarea id="tc-cred-14" rows={2} className={input} value={(editable.authz.admin_only || []).join('\n')} onChange={e => setAuthz('admin_only', lines(e.target.value))} placeholder="*/admin/*" /></div>
               </div>
 
               <div>
@@ -141,10 +143,10 @@ function Modal({ assetName, onClose }) {
                 <div className="flex flex-wrap gap-2 mb-2">
                   {editable.sources.map(s => (
                     <span key={s} className="px-2 py-1 rounded-lg bg-indigo-500/10 border border-indigo-400/20 text-indigo-300 flex items-center gap-1 break-all">
-                      {s}<button onClick={() => dropSource(s)} title="Quitar"><X size={12} /></button></span>))}
+                      {s}<button onClick={() => dropSource(s)} title="Quitar" aria-label={`Quitar ${s}`}><X size={12} /></button></span>))}
                   {!editable.sources.length && <span className="text-slate-600">Ninguno. Si este activo es un repositorio, se usa su propio código; si es una URL o un endpoint, puedes escribir los perfiles a mano.</span>}
                 </div>
-                <input className={input} value={sourceQ} onChange={e => setSourceQ(e.target.value)} placeholder="Buscar un repositorio (por ejemplo, el backend del aplicativo)…" />
+                <input className={input} aria-label="Buscar un repositorio relacionado" value={sourceQ} onChange={e => setSourceQ(e.target.value)} placeholder="Buscar un repositorio (por ejemplo, el backend del aplicativo)…" />
                 <div className="mt-2 max-h-28 overflow-y-auto space-y-1">
                   {(candidates.data || []).map(c => (
                     <button key={c.asset_name} onClick={() => addSource(c.asset_name)} className="w-full text-left px-2 py-1 rounded-lg hover:bg-slate-700/40 text-slate-300 flex justify-between gap-3">
@@ -171,19 +173,19 @@ function Modal({ assetName, onClose }) {
               <div className="bg-[#0F172A]/60 border border-slate-800 rounded-2xl p-4 space-y-3">
                 <span className="text-white font-black uppercase tracking-wider text-[11px] flex items-center gap-2"><Plus size={13} /> Agregar o editar un perfil</span>
                 <div className="grid grid-cols-2 gap-3">
-                  <div><span className={label}>Perfil</span>
-                    <select className={input} value={form.profile} onChange={e => setForm({ ...form, profile: e.target.value })}>
+                  <div><label htmlFor="tc-cred-15" className={label}>Perfil</label>
+                    <select id="tc-cred-15" className={input} value={form.profile} onChange={e => setForm({ ...form, profile: e.target.value })}>
                       <option value="">Selecciona un perfil…</option>
                       {[...(data.profiles || []), ...extra.filter(x => !(data.profiles || []).some(p => p.role.toLowerCase() === x.role.toLowerCase()))].map(p => <option key={p.role + p.source} value={p.role}>{p.role} · {p.source}</option>)}
                       <option value={OTHER}>Otro (escribir el nombre)…</option>
                     </select>
                     {!data.profiles.length && !extra.length && <p className="text-slate-600 mt-1">No hay perfiles conocidos para este activo (no tiene código en el inventario). Lee el OpenAPI, elige un repositorio relacionado arriba o elige «Otro» y escribe el nombre.</p>}
                   </div>
-                  <div><span className={label}>Tipo de cuenta</span>
-                    <select className={input} value={form.kind} onChange={e => setForm({ ...form, kind: e.target.value })}>{KINDS.map(k => <option key={k[0]} value={k[0]}>{k[1]}</option>)}</select></div>
-                  {form.profile === OTHER && <div className="col-span-2"><span className={label}>Nombre del perfil</span><input className={input} value={form.other} onChange={e => setForm({ ...form, other: e.target.value })} /></div>}
-                  <div><span className={label}>Usuario</span><input className={input} autoComplete="off" value={form.username} onChange={e => setForm({ ...form, username: e.target.value })} /></div>
-                  <div><span className={label}>Contraseña</span><input className={input} type="password" autoComplete="new-password" value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} placeholder="(sin cambios al editar)" /></div>
+                  <div><label htmlFor="tc-cred-16" className={label}>Tipo de cuenta</label>
+                    <select id="tc-cred-16" className={input} value={form.kind} onChange={e => setForm({ ...form, kind: e.target.value })}>{KINDS.map(k => <option key={k[0]} value={k[0]}>{k[1]}</option>)}</select></div>
+                  {form.profile === OTHER && <div className="col-span-2"><label htmlFor="tc-cred-17" className={label}>Nombre del perfil</label><input id="tc-cred-17" className={input} value={form.other} onChange={e => setForm({ ...form, other: e.target.value })} /></div>}
+                  <div><label htmlFor="tc-cred-18" className={label}>Usuario</label><input id="tc-cred-18" className={input} autoComplete="off" value={form.username} onChange={e => setForm({ ...form, username: e.target.value })} /></div>
+                  <div><label htmlFor="tc-cred-19" className={label}>Contraseña</label><input id="tc-cred-19" className={input} type="password" autoComplete="new-password" value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} placeholder="(sin cambios al editar)" /></div>
                 </div>
                 <button disabled={busy || !form.profile || !form.username} onClick={saveRole} className="px-4 py-2 rounded-xl bg-amber-500/20 border border-amber-400/30 text-amber-200 font-black uppercase tracking-wider text-[11px] disabled:opacity-40">Guardar en Vault</button>
               </div>

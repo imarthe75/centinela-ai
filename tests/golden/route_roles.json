@@ -10,6 +10,7 @@
  "GET /api/agent-actions": "Viewer",
  "GET /api/agent/install-script": "Viewer",
  "GET /api/ai-tokens": "Viewer",
+ "GET /api/ai-tokens/eval-metrics": "Viewer",
  "GET /api/alerts/runtime": "Viewer",
  "GET /api/api-tokens": "Viewer",
  "GET /api/audit/cmmi-v3-report": "Viewer",

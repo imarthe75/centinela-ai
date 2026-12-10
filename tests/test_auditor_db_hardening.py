@@ -53,7 +53,7 @@ class FakePostgres:
 
 class TestParseEndpoint(unittest.TestCase):
     def test_explicit_port_and_scheme(self):
-        self.assertEqual(dbh.parse_endpoint("postgresql://192.0.2.15:5433/db"), ("192.0.2.15", 5433, "postgres"))
+        self.assertEqual(dbh.parse_endpoint("postgresql://192.0.2.16:5433/db"), ("192.0.2.16", 5433, "postgres"))
         self.assertEqual(dbh.parse_endpoint("192.0.2.3"), ("192.0.2.3", 5432, "postgres"))
         self.assertEqual(dbh.parse_endpoint("mongodb://192.0.2.4"), ("192.0.2.4", 27017, "mongo"))
 

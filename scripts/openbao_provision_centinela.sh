@@ -17,10 +17,10 @@
 #   docker compose up -d centinela-ai centinela-backend centinela-sentinel
 # (that wipes the GitLab clones in centinela-ai's /tmp; the next scans re-clone them).
 #
-# Usage:  bash scripts/openbao_provision_centinela.sh [ssh_target]      default: authentik@192.0.2.20
+# Usage:  bash scripts/openbao_provision_centinela.sh [ssh_target]      default: authentik@192.0.2.21
 set -euo pipefail
 
-TARGET="${1:-authentik@192.0.2.20}"
+TARGET="${1:-authentik@192.0.2.21}"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KEY="$REPO/keys/org.key"
 PREFIX="$(grep -E '^VAULT_NAMESPACE=' "$REPO/.env" | cut -d= -f2- | tr -d '"'"'" | sed 's#/*$##')"
@@ -45,7 +45,7 @@ elif [ "$ver" != "2" ]; then
 fi
 
 Bi policy write centinela - >/dev/null <<POLICY
-# Centinela-AI (192.0.2.17): only its own prefix of the KV v2 mount.
+# Centinela-AI (192.0.2.18): only its own prefix of the KV v2 mount.
 path "secret/data/${PREFIX}/*"     { capabilities = ["create", "read", "update", "delete"] }
 path "secret/metadata/${PREFIX}/*" { capabilities = ["read", "list", "delete"] }
 path "secret/metadata/${PREFIX}"   { capabilities = ["list"] }

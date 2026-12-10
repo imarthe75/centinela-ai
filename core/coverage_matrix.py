@@ -212,7 +212,7 @@ FRAMEWORKS = {
 # Marcadores de estado/telemetría de Centinela: no son hallazgos de seguridad y no cuentan para cobertura.
 NON_FINDING = re.compile(
     r"^(SCAN-AUDIT|CIS-BENCHMARK-AUDIT|OS-PATCH-AUDIT|TLS-AUDIT|DNS-SECURITY-AUDIT|GITLAB-CONFIG-AUDIT|CMMI-GIT-HISTORY-CHECK|"
-    r"SONARQUBE-QUALITY-GATE|AUTHZ-DAST-NO-CREDS|RUNTIME-SESSION-NOT-EXERCISED|HOST-CONTAINMENT-REQUEST|HEURISTIC-SECURITY-DEBT|CTI-IOC-MATCH.*|"
+    r"SONARQUBE-QUALITY-GATE|AUTHZ-DAST-NO-CREDS|RUNTIME-SESSION-NOT-EXERCISED|RUNTIME-LOGOUT-NOT-EXERCISED|IDP-CONFIG-AUDIT|HOST-CONTAINMENT-REQUEST|HEURISTIC-SECURITY-DEBT|CTI-IOC-MATCH.*|"
     r"CTI-PROPRIETARY-IOC-MATCH|BLOODHOUND-PATH.*|HEURISTIC-.*|NMAP-SCAN|TRIVY-REPO|CHECKOV-SCAN|PROWLER-CHECK|"
     r"LONG-METHOD|UNKNOWN-CVE|ZAP-ZAP-UNKNOWN)$"
 )
@@ -329,6 +329,17 @@ RULE_MAP: List[Tuple[re.Pattern, Dict[str, List[str]]]] = [(re.compile(p), m) fo
     (r"^RUNTIME-AUTH-ERRORS$", _m(asvs=["V3"], iso=["8.5"])),
     (r"^RUNTIME-SERVER-ERRORS$", _m(wstg=["ERRH-01"], top10=["A05"], iso=["8.9"])),
     (r"^RUNTIME-TOKEN-IN-STORAGE$", _m(top10=["A02"], wstg=["CLNT-12"], asvs=["V3"], iso=["8.24"])),
+    (r"^RUNTIME-SESSION-FIXATION$", _m(top10=["A07"], wstg=["SESS-03"], asvs=["V3"], iso=["8.5"])),
+    (r"^RUNTIME-LOGOUT-NOT-INVALIDATING$", _m(top10=["A07"], wstg=["SESS-06"], asvs=["V3"], iso=["8.5"])),
+    (r"^RUNTIME-COOKIE-FLAGS$", _m(top10=["A05"], wstg=["SESS-02"], asvs=["V3"], iso=["8.5"])),
+    (r"^RUNTIME-JWT-UNSIGNED$", _m(top10=["A02"], asvs=["V3"], iso=["8.24"])),
+    (r"^RUNTIME-TOKEN-LONG-LIVED$", _m(top10=["A07"], asvs=["V3"], iso=["8.5"])),
+    (r"^RUNTIME-SESSION-IDLE-NOT-ENFORCED$", _m(top10=["A07"], wstg=["SESS-07"], asvs=["V3"], iso=["8.5"])),
+    (r"^IDP-(NO-PASSWORD-POLICY|PASSWORD-TOO-SHORT|PASSWORD-SHORT-WITHOUT-MFA|PASSWORD-NO-BREACH-CHECK|PASSWORD-COMPOSITION-RULES)$",
+     _m(top10=["A07"], wstg=["ATHN-07"], asvs=["V2"], iso=["5.17"])),
+    (r"^IDP-NO-BRUTE-FORCE-PROTECTION$", _m(top10=["A07"], wstg=["ATHN-03"], asvs=["V2"], iso=["8.5"])),
+    (r"^IDP-(NO-MFA-STAGE|FLOW-WITHOUT-MFA|NO-PHISHING-RESISTANT-MFA|MFA-SMS-ONLY)$", _m(top10=["A07"], asvs=["V2"], iso=["8.5"])),
+    (r"^IDP-(SESSION-TOO-LONG|ACCESS-TOKEN-LONG-LIVED|REFRESH-TOKEN-LONG-LIVED)$", _m(top10=["A07"], wstg=["SESS-07"], asvs=["V3"], iso=["8.5"])),
     (r"^SESSION-FIXATION-DISABLED$", _m(top10=["A07"], wstg=["SESS-03"], asvs=["V3"], iso=["8.26"])),
     (r"^GRAPHQL-INTROSPECTION-ENABLED$", _m(top10=["A05"], api10=["API8"], wstg=["APIT-01"], asvs=["V13"], iso=["8.9"])),
     (r"^SSTI-TEMPLATE-FROM-INPUT$", _m(top10=["A03"], wstg=["INPV-18"], asvs=["V5"], iso=["8.28"])),
@@ -386,10 +397,16 @@ RULE_MAP: List[Tuple[re.Pattern, Dict[str, List[str]]]] = [(re.compile(p), m) fo
     (r"^WCAG-3\.1\.1-.*$", _m(wcag=["3.1.1"])),
     (r"^WCAG-4\.1\.2-.*$", _m(wcag=["4.1.2", "2.1.1"])),
     (r"^ACCESSIBILITY-WCAG-MISSING-LABEL$", _m(wcag=["4.1.2", "2.4.4"])),
-    # --- LLM
+    # --- LLM & BFLA
+    (r"^AUTHZ-OBJECT-WITHOUT-FUNCTION$", _m(top10=["A01"], api10=["API5"], asvs=["V4"], iso=["8.3", "8.22"])),
     (r"^OWASP-LLM01-.*$", _m(llm10=["LLM01"], iso=["8.28"])),
     (r"^OWASP-LLM02-.*$", _m(llm10=["LLM02"], iso=["5.34", "8.12"])),
+    (r"^OWASP-LLM05-.*$", _m(llm10=["LLM05"], top10=["A03"], iso=["8.28"])),
     (r"^OWASP-LLM06-.*$", _m(llm10=["LLM06"], iso=["8.2"])),
+    (r"^OWASP-LLM10-.*$", _m(llm10=["LLM10"], iso=["8.28"])),
+    (r"^LLM-DAST-PROMPT-INJECTION$", _m(llm10=["LLM01"], iso=["8.28"])),
+    (r"^LLM-DAST-SYSTEM-PROMPT-LEAK$", _m(llm10=["LLM02"], iso=["5.34", "8.12"])),
+    (r"^LLM-DAST-OUTPUT-XSS$", _m(llm10=["LLM05"], top10=["A03"], iso=["8.28"])),
     # --- calidad / proceso (CMMI) y código mantenible
     # NOTE: no `cmmi=` here on purpose. These code-hygiene rules are proxies, not the evidence the the organization manual asks for in
     # CAR (causal analysis) or PQA (human validation of AI output); CMMI coverage comes only from real evidence collectors
@@ -405,7 +422,7 @@ RULE_MAP: List[Tuple[re.Pattern, Dict[str, List[str]]]] = [(re.compile(p), m) fo
     (r"^(SQL-PK-NOT-UUID|SQL-TIMESTAMP-WITHOUT-TIMEZONE|SQL-JSON-NOT-JSONB|SQL-FLOAT-FOR-MONEY|TRANSACTIONAL-ON-CONTROLLER|FIELD-INJECTION-AUTOWIRED|"
      r"JPA-OBJECT-ARRAY-RESULT|FRONTEND-HARDCODED-API-URL)$", _m(iso=["8.28"])),
     # Starter "Módulo X" standard (2026-11-23): soft delete that stays consistent and can be restored
-    (r"^(SQL-SOFT-DELETE-NO-CHECK|JPA-SQLRESTRICTION-SOFT-DELETE)$", _m(iso=["8.28"])),
+    (r"^(SQL-SOFT-DELETE-NO-CHECK|JPA-SQLRESTRICTION-SOFT-DELETE|SQL-ON-CONFLICT-NO-UNIQUE)$", _m(iso=["8.28"])),
     # personal data in schemas (ADR-0026, core/personal_data.py): classification of PII columns (ISO 5.12/5.34) and card numbers stored readable (8.11 masking)
     (r"^PII-COLUMN-UNCLASSIFIED$", _m(iso=["5.12", "5.34"])),
     (r"^PII-CARD-NUMBER-PLAINTEXT$", _m(top10=["A02"], asvs=["V6"], iso=["5.34", "8.11"])),

@@ -81,8 +81,10 @@ def record_ai_usage(
     error_kind: Optional[str] = None,
     cooldown_secs: Optional[int] = None,
     default_models: Optional[Dict[str, str]] = None,
+    verdict: Optional[str] = None,
+    cache_hit: bool = False,
 ) -> None:
-    """Registra una fila en `ai_provider_usage` para la vista Tokens IA sin romper la cascada si falla."""
+    """Registra una fila en `ai_provider_usage` para la vista Tokens IA y evaluación continua sin romper la cascada."""
     try:
         if error_kind is None and not ok:
             error_kind = (
@@ -91,17 +93,26 @@ def record_ai_usage(
                 else "auth" if cooldown_secs == 1800 else "error"
             )
         model = label.split(":", 1)[1] if ":" in label else (default_models or {}).get(label)
-        from core.ai_call_context import current as _ai_call_current
-        purpose, vuln_id = _ai_call_current()
+        from core.ai_call_context import current_meta as _ai_call_meta
+        meta = _ai_call_meta()
+        purpose = meta.get("purpose")
+        vuln_id = meta.get("vuln_id")
+        prompt_version = meta.get("prompt_version")
+        prompt_hash = meta.get("prompt_hash")
+        resolved_verdict = verdict or ("OK" if ok else (error_kind or "ERROR"))
         with db_manager.get_db_cursor() as cur:
             cur.execute(
                 """INSERT INTO public.ai_provider_usage
-                   (tier, model, ok, prompt_tokens, completion_tokens, latency_ms, error_kind, error_text, cooldown_until, purpose, vuln_id)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s, CASE WHEN %s::int IS NULL THEN NULL ELSE NOW() + (%s::int * INTERVAL '1 second') END, %s, %s::uuid)""",
+                   (tier, model, ok, prompt_tokens, completion_tokens, latency_ms, error_kind, error_text, cooldown_until,
+                    purpose, vuln_id, prompt_version, prompt_hash, verdict, cache_hit)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,
+                           CASE WHEN %s::int IS NULL THEN NULL ELSE NOW() + (%s::int * INTERVAL '1 second') END,
+                           %s, %s::uuid, %s, %s, %s, %s)""",
                 (
                     label, model, ok, usage.get("prompt"), usage.get("completion"),
                     int((time.time() - started_at) * 1000), error_kind,
-                    (error_text or "")[:500] or None, cooldown_secs, cooldown_secs, purpose, vuln_id,
+                    (error_text or "")[:500] or None, cooldown_secs, cooldown_secs,
+                    purpose, vuln_id, prompt_version, prompt_hash, resolved_verdict, bool(cache_hit),
                 ),
             )
             _usage_prune_counter["n"] += 1

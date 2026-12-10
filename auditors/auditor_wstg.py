@@ -1,9 +1,10 @@
 """
-Centinela-AI — OWASP WSTG v4.2 & ASVS v4.0 Native Perimeter & Posture Auditor
+Centinela-AI — OWASP WSTG v4.2 & ASVS 5.0 Native Perimeter & Posture Auditor
 Scan Engine: wstg-perimeter
 
 Audits web applications, reverse proxies, and microservices against the OWASP Web Security
-Testing Guide (WSTG v4.2) and OWASP Application Security Verification Standard (ASVS v4.0).
+Testing Guide (WSTG v4.2) and OWASP Application Security Verification Standard (ASVS 5.0.0; ids per the official
+OWASP mapping 5.0/mappings/mapping_v4.0.3_to_v5.0.0.yml, chosen by what each check verifies).
 
 STRICT NON-DESTRUCTIVE / ZERO BRUTE-FORCE CONTRACT:
   Centinela is an automated compliance, posture, and remediation system. Under NO circumstances
@@ -171,7 +172,7 @@ def audit_url_wstg(
                     "description": (
                         f"La cookie de sesión emitida por `{target_url}` carece del atributo `Secure` y es "
                         "transmitida a través de un canal HTTP sin cifrado TLS/HTTPS. Facilita ataques de "
-                        "intercepción Man-in-the-Middle y robo de sesión (OWASP WSTG-CRYP-03, CWE-319, ASVS V9.1.2)."
+                        "intercepción Man-in-the-Middle y robo de sesión (OWASP WSTG-CRYP-03, CWE-319, ASVS 5.0 V12.2.1)."
                     ),
                 })
 
@@ -184,7 +185,7 @@ def audit_url_wstg(
                     "description": (
                         f"La cookie de sesión emitida por `{target_url}` carece del atributo `SameSite=Lax/Strict` o "
                         "utiliza `SameSite=None` sin flag `Secure`. Facilita ataques de Cross-Site Request Forgery (CSRF) "
-                        "en navegadores modernos (OWASP WSTG-SESS-02, CWE-1275, ASVS V3.4.3)."
+                        "en navegadores modernos (OWASP WSTG-SESS-02, CWE-1275, ASVS 5.0 V3.3.2)."
                     ),
                 })
 
@@ -198,7 +199,7 @@ def audit_url_wstg(
                     "url_path": target_url,
                     "description": (
                         f"El servicio HTTPS `{target_url}` no implementa la cabecera Strict-Transport-Security (HSTS). "
-                        "Los clientes pueden ser vulnerables a ataques de SSL Stripping en conexiones iniciales (OWASP WSTG-CONF-07, CWE-319, ASVS V9.2.1)."
+                        "Los clientes pueden ser vulnerables a ataques de SSL Stripping en conexiones iniciales (OWASP WSTG-CONF-07, CWE-319, ASVS 5.0 V3.4.1)."
                     ),
                 })
             else:
@@ -211,7 +212,7 @@ def audit_url_wstg(
                         "url_path": target_url,
                         "description": (
                             f"La cabecera HSTS en `{target_url}` (`{hsts_header}`) es incompleta: se requiere `max-age` >= 31536000 (1 año) "
-                            "y la directiva `includeSubDomains` para blindar subdominios (OWASP WSTG-CONF-07, ASVS V9.2.1)."
+                            "y la directiva `includeSubDomains` para blindar subdominios (OWASP WSTG-CONF-07, ASVS 5.0 V3.4.1)."
                         ),
                     })
 
@@ -226,7 +227,7 @@ def audit_url_wstg(
                 "description": (
                     f"La cabecera `X-Frame-Options` se encuentra duplicada (`{x_frame}`) al ser emitida simultáneamente "
                     "por el servidor web y el backend. Puede causar que navegadores estrictos la ignoren. "
-                    "Se recomienda consolidar en el proxy inverso o migrar a CSP `frame-ancestors 'self'` (OWASP WSTG-CLNT-09, ASVS V14.4.7)."
+                    "Se recomienda consolidar en el proxy inverso o migrar a CSP `frame-ancestors 'self'` (OWASP WSTG-CLNT-09, ASVS 5.0 V3.4.6)."
                 ),
             })
         elif not x_frame and "frame-ancestors" not in csp:
@@ -254,7 +255,7 @@ def audit_url_wstg(
                     "description": (
                         f"El servidor expone la versión técnica exacta en la cabecera Server: `{server_header}`. "
                         f"Componente detectado: {m_srv.group(1)} versión {m_srv.group(2)}. Facilita actividades de "
-                        "reconocimiento y selección de exploits orientados (OWASP WSTG-INFO-02, CWE-200, ASVS V14.3.1)."
+                        "reconocimiento y selección de exploits orientados (OWASP WSTG-INFO-02, CWE-200, ASVS 5.0 V13.4.6)."
                     ),
                 })
 
@@ -287,7 +288,7 @@ def audit_url_wstg(
                         "description": (
                             f"El recurso estático `{script_src}` expone la versión del framework/librería: "
                             f"{lib_name} v{m_lib.group(1)}. Permite enumerar componentes de frontend y verificar "
-                            "versiones con fin de soporte (OWASP WSTG-INFO-08, CWE-200, ASVS V14.3.2)."
+                            "versiones con fin de soporte (OWASP WSTG-INFO-08, CWE-200, ASVS 5.0 V13.4.6)."
                         ),
                     })
 
@@ -317,7 +318,7 @@ def audit_url_wstg(
                     f"Al inyectar cabeceras `Host` / `X-Forwarded-Host: {_CANARY_DOMAIN}`, el servidor reflejó "
                     f"dicho valor no confiable en la cabecera de redirección `Location: {loc}` (HTTP {resp_host.status_code}). "
                     "Esta condición permite ataques de envenenamiento de caché, phishing y derivación de peticiones "
-                    "(OWASP WSTG-INPV-17, CWE-644, ASVS V5.1.4, V14.4.1)."
+                    "(OWASP WSTG-INPV-17, CWE-644, ASVS 5.0 V2.2.1)."
                 ),
             })
     except Exception as e:
@@ -343,7 +344,7 @@ def audit_url_wstg(
                     f"La infraestructura web procesó el método HTTP `CONNECT` respondiendo con código HTTP {resp_connect.status_code} "
                     "en lugar de rechazarlo con 405 Method Not Allowed o 400 Bad Request. El procesamiento innecesario de CONNECT "
                     "incrementa la superficie de ataque y puede ser abusado como mecanismo de tunneling o proxy arbitrario "
-                    "(OWASP WSTG-CONF-06, CWE-749, ASVS V14.5.1)."
+                    "(OWASP WSTG-CONF-06, CWE-749, ASVS 5.0 V13.4.4, V4.1.4)."
                 ),
             })
     except Exception as e:
@@ -373,7 +374,7 @@ def audit_url_wstg(
                         f"El parámetro de redirección `next={payload}` en `{redirect_test_url}` no valida "
                         f"el dominio destino y emite una redirección a un destino externo: `Location: {loc}`. "
                         "Habilita campañas de phishing redirigiendo usuarios a portales maliciosos tras una interacción "
-                        "aparentemente legítima (OWASP WSTG-CLNT-04, CWE-601, ASVS V5.1.5)."
+                        "aparentemente legítima (OWASP WSTG-CLNT-04, CWE-601, ASVS 5.0 V3.7.2)."
                     ),
                 })
                 break
@@ -387,7 +388,7 @@ def audit_url_wstg(
     try:
         error_probe_url = _build_url(target_url, "/superset/log/?explode=events")
         # No redirects: the probe evaluates THIS asset's error handling. Following a 30x sent PATCH/PURGE to another host
-        # (seen 2026-11-13: 192.0.2.20 redirecting to a name outside the inventory), i.e. probing something out of scope.
+        # (seen 2026-11-13: 192.0.2.21 redirecting to a name outside the inventory), i.e. probing something out of scope.
         resp_err = sess.request("PATCH", error_probe_url, timeout=timeout, verify=False, allow_redirects=False)
 
         if resp_err.status_code not in (405, 500):
@@ -417,7 +418,7 @@ def audit_url_wstg(
                         f"código HTTP {resp_err.status_code} exponiendo estructuras internas en formato JSON: identificadores de error, "
                         "referencias al framework (Apache Superset / Flask) o códigos de incidencia interna (Issue 1011). "
                         "El proxy inverso debe interceptar errores (`proxy_intercept_errors on;`) y retornar respuestas neutrales "
-                        "(OWASP WSTG-ERRH-01, CWE-209, ASVS V7.4.1, V7.4.2)."
+                        "(OWASP WSTG-ERRH-01, CWE-209, ASVS 5.0 V16.5.1)."
                     ),
                 })
     except Exception as e:
@@ -441,7 +442,7 @@ def audit_url_wstg(
                 "description": (
                     f"El servidor refleja dinámicamente el origen malicioso `{_CORS_EVIL_ORIGIN}` en `Access-Control-Allow-Origin` "
                     "con `Access-Control-Allow-Credentials: true`. Permite a sitios web externos autenticarse y extraer "
-                    "información privada del usuario de la sesión activa (OWASP WSTG-CLNT-07, CWE-942, ASVS V14.4.6)."
+                    "información privada del usuario de la sesión activa (OWASP WSTG-CLNT-07, CWE-942, ASVS 5.0 V3.4.2)."
                 ),
             })
     except Exception as e:
@@ -463,7 +464,7 @@ def audit_url_wstg(
                     "description": (
                         f"El archivo sensible o de respaldo `{path}` está públicamente accesible con HTTP 200 en `{file_url}`. "
                         "Filtra configuraciones críticas, credenciales de conexión o repositorios de código fuente "
-                        "(OWASP WSTG-CONF-04, CWE-552, ASVS V14.3.3)."
+                        "(OWASP WSTG-CONF-04, CWE-552, ASVS 5.0 V13.4.1)."
                     ),
                 })
         except Exception as e:
@@ -485,7 +486,7 @@ def audit_url_wstg(
                     "description": (
                         f"El endpoint de diagnóstico, métricas o interfaz Swagger `{path}` está expuesto públicamente sin autenticación en `{debug_url}`. "
                         "Permite a atacantes perfilar la infraestructura, monitorear la salud del sistema o descubrir APIs internas "
-                        "(OWASP WSTG-CONF-05, CWE-200, ASVS V14.5.3)."
+                        "(OWASP WSTG-CONF-05, CWE-200, ASVS 5.0 V13.4.2, V13.4.5)."
                     ),
                 })
         except Exception as e:
@@ -577,7 +578,7 @@ def audit_url_wstg(
                 "description": (
                     f"El portal `{login_url}` permite el inicio de sesión con las credenciales por defecto de fábrica (`admin:admin`). "
                     "Cualquier atacante puede tomar control administrativo total de la plataforma de manera inmediata "
-                    "(OWASP WSTG-AUTH-02, CWE-798, ASVS V2.1.1)."
+                    "(OWASP WSTG-AUTH-02, CWE-798, ASVS 5.0 V6.3.2)."
                 ),
             })
     except _ProbeDisabled:

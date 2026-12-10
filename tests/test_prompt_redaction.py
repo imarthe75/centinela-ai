@@ -34,8 +34,8 @@ def test_token_shapes():
 def test_private_key_block_and_url_credentials():
     pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\nabc\n-----END RSA PRIVATE KEY-----"
     assert "MIIEow" not in red("k:\n" + pem)
-    out = red("jdbc:postgresql://u:p4ssw0rd@192.0.2.15/db and https://admin:s3cr3t@host/x")
-    assert "p4ssw0rd" not in out and "s3cr3t" not in out and "192.0.2.15/db" in out
+    out = red("jdbc:postgresql://u:p4ssw0rd@192.0.2.16/db and https://admin:s3cr3t@host/x")
+    assert "p4ssw0rd" not in out and "s3cr3t" not in out and "192.0.2.16/db" in out
 
 
 def test_empty_and_clean_text_are_untouched():
@@ -51,6 +51,6 @@ def test_a_value_cut_off_before_its_closing_quote_is_still_redacted():
 
 
 def test_redaction_is_idempotent():
-    once, n1 = redact_secrets("jdbc:postgresql://u:p4ssw0rd@192.0.2.15/db password=Sup3rS3cret!")
+    once, n1 = redact_secrets("jdbc:postgresql://u:p4ssw0rd@192.0.2.16/db password=Sup3rS3cret!")
     twice, n2 = redact_secrets(once)
     assert (twice, n1, n2) == (once, 2, 0)

@@ -12,11 +12,11 @@ def test_form_server_types_are_scanned():
 
 
 def test_url_target_uses_the_name_when_the_endpoint_is_only_the_host():
-    name = "http://192.0.2.12/fe-app/auth/login"
-    assert asset_types.url_scan_target(name, "192.0.2.12") == name
-    assert asset_types.url_scan_target(name, "https://192.0.2.12/x") == "https://192.0.2.12/x"   # endpoint already a URL
-    assert asset_types.url_scan_target("http://other.host/app", "192.0.2.12") == "http://192.0.2.12"  # different host
-    assert asset_types.url_scan_target("portal", "192.0.2.12:8080") == "http://192.0.2.12:8080"
+    name = "http://192.0.2.13/fe-app/auth/login"
+    assert asset_types.url_scan_target(name, "192.0.2.13") == name
+    assert asset_types.url_scan_target(name, "https://192.0.2.13/x") == "https://192.0.2.13/x"   # endpoint already a URL
+    assert asset_types.url_scan_target("http://other.host/app", "192.0.2.13") == "http://192.0.2.13"  # different host
+    assert asset_types.url_scan_target("portal", "192.0.2.13:8080") == "http://192.0.2.13:8080"
 
 
 def _resolves_to(ip):
@@ -35,8 +35,8 @@ def test_public_targets_need_explicit_authorization(monkeypatch):
 
 def test_internal_and_non_network_targets_pass(monkeypatch):
     monkeypatch.delenv("SCAN_ALLOWED_PUBLIC_TARGETS", raising=False)
-    with _resolves_to("192.0.2.16"):
-        assert asset_types.scan_target_allowed("192.0.2.16")[0] is True
+    with _resolves_to("192.0.2.17"):
+        assert asset_types.scan_target_allowed("192.0.2.17")[0] is True
     assert asset_types.scan_target_allowed("remote-agent")[0] is True
     with _resolves_to("127.0.0.1"):
         assert asset_types.scan_target_allowed("localhost")[0] is False
@@ -62,7 +62,7 @@ def test_dispatcher_scans_the_url_asset_by_its_full_url(monkeypatch):
         monkeypatch.setattr(auditor_ext, fn, lambda *a: None)
     monkeypatch.setattr(auditor_ext.auditor_api_fuzz, "run_for_asset", lambda *a: None)
     monkeypatch.setattr(auditor_ext.auditor_nuclei_dast, "run_for_asset", lambda *a: None)
-    with _resolves_to("192.0.2.12"):
-        auditor_ext._dispatch_asset_scan({"id": "a2", "type": "URL", "endpoint": "192.0.2.12",
-                                          "name": "http://192.0.2.12/fe-app/auth/login"})
-    assert seen == ["http://192.0.2.12/fe-app/auth/login"]
+    with _resolves_to("192.0.2.13"):
+        auditor_ext._dispatch_asset_scan({"id": "a2", "type": "URL", "endpoint": "192.0.2.13",
+                                          "name": "http://192.0.2.13/fe-app/auth/login"})
+    assert seen == ["http://192.0.2.13/fe-app/auth/login"]

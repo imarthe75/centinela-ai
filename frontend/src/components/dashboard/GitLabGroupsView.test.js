@@ -7,7 +7,7 @@ describe('parseGitlabName', () => {
       instance: 'GitLab2', path: 'grupo-b/proyecto-e/proyecto-e-web', branch: 'develop-vulneravilidades', project: 'proyecto-e-web', groups: ['grupo-b', 'proyecto-e'],
     })
     expect(parseGitlabName('GitLab/proyecto-g/backend-proyecto-g').branch).toBeNull()
-    expect(parseGitlabName('proyecto-e-Deploy (192.0.2.10)')).toBeNull()
+    expect(parseGitlabName('proyecto-e-Deploy (192.0.2.11)')).toBeNull()
   })
 })
 

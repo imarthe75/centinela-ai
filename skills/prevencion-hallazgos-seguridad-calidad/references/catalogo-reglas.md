@@ -20,6 +20,7 @@ Un comodín (`SCA-CVE-*`) agrupa reglas cuyo sufijo varía.
 | `AUTHZ-PUBLIC-SENSITIVE-READ` (ALTA) | `GET` público sobre usuarios, roles o privilegios | Autenticación + permiso del recurso | backend-seguridad |
 | `AUTHZ-PERMITALL-WRITE` (ALTA), `AUTHZ-ONLY-AUTHENTICATED-WRITE` (MEDIA) | Escritura pública o solo autenticada | Exigir el permiso de escritura del recurso | backend-seguridad |
 | `AUTHZ-INCONSISTENT-FAMILY` (ALTA) | Un endpoint queda más débil que sus hermanos | Una sola regla para toda la familia de rutas | backend-seguridad |
+| `AUTHZ-OBJECT-WITHOUT-FUNCTION` (ALTA) | Mutación por objeto (`{id}`) autenticada sin control de rol/función (BFLA) | Añadir `@PreAuthorize` o `Depends(require_role(...))` además de validar propiedad | backend-seguridad |
 | `AUTHZ-NO-RULE`, `AUTHZ-NAMESPACE-GAP` | Endpoint o prefijo de rutas sin ninguna regla | Regla explícita por prefijo y `anyRequest().denyAll()` o `authenticated()` al final | backend-seguridad |
 | `AUTHZ-TEST-ENDPOINT-EXPOSED` (ALTA), `BACKDOOR-SANDBOX-CONTROLLER` (CRÍTICA) | Controlador de prueba, ejemplo o login alterno en `src/main` | Moverlo a `src/test` o limitarlo con `@Profile("dev")`; nunca un login que salte al proveedor de identidad | backend-seguridad |
 | `POTENTIAL-IDOR-NO-OWNERSHIP-CHECK`, `AUTHZ-IDOR-PARAM-REVIEW` | `@PathVariable id` a `findById()` sin comprobar de quién es | Validar que el recurso pertenece a quien lo pide (y a su unidad/tenant), con el identificador del usuario tomado del token | backend-seguridad |
@@ -179,6 +180,7 @@ trampas de teclado exigen revisión humana. No los des por cumplidos solo porque
 | `SQL-JSON-NOT-JSONB` (inf.) | `jsonb` | postgres-audit |
 | `SQL-FLOAT-FOR-MONEY` (inf.) | Montos en `numeric(p,s)` | postgres-audit |
 | `SQL-SOFT-DELETE-NO-CHECK` (inf.) | `CONSTRAINT chk_activo_borrado CHECK (NOT (activo = true AND borrado = true))` en toda tabla con `activo` y `borrado`; único parcial `WHERE activo = true AND borrado = false` | database-liquibase-postgresql |
+| `SQL-ON-CONFLICT-NO-UNIQUE` | Todo `INSERT ... ON CONFLICT (cols)` debe apuntar a un `UNIQUE`/`PK`/`CREATE UNIQUE INDEX` real en `(cols)` (incluyendo la clave de partición en tablas particionadas) | database-liquibase-postgresql |
 | `PII-COLUMN-UNCLASSIFIED` (inf.) | `COMMENT ON COLUMN` en toda columna con datos personales: «Dato personal (categoría): finalidad, base de uso, retención»; sensibles marcados como tales | postgres-audit |
 | `PII-CARD-NUMBER-PLAINTEXT` | No guardes el número de tarjeta: guarda el token del procesador (`*_token`) o la columna cifrada (`bytea`) | postgres-audit |
 | `SQL-TABLE-WITHOUT-AUDIT-COLUMNS` (inf.) | Columnas del Estándar de auditoría y `auditoria.asignar_triggers('<esquema>.<tabla>')` | postgres-audit |
@@ -262,6 +264,15 @@ Documenta cada objeto nuevo con `COMMENT ON` en la misma migración (skill `docu
 | `RUNTIME-PII-IN-RESPONSE` | Cada perfil recibe solo sus datos personales: filtrar en el servidor y responder con DTO mínimos | backend-seguridad |
 | `RUNTIME-AUTH-ERRORS` | Renovación del token antes de vencer, un solo reintento, cierre de sesión ordenado | frontend-auth-oidc |
 | `RUNTIME-SERVER-ERRORS`, `WSTG-ERRH-01-API-SERVER-ERROR` | Ninguna pantalla de uso normal provoca un 5xx; entradas inválidas → 4xx | backend-soporte-api |
+| `RUNTIME-SESSION-FIXATION` | Identificador de sesión nuevo al autenticar | backend-seguridad |
+| `RUNTIME-LOGOUT-NOT-INVALIDATING` | Cerrar sesión invalida la sesión en el servidor y revoca los tokens en el proveedor de identidad | frontend-auth-oidc |
+| `RUNTIME-COOKIE-FLAGS` | Cookie de sesión `Secure`, `HttpOnly`, `SameSite=Lax/Strict` | backend-seguridad |
+| `RUNTIME-JWT-UNSIGNED`, `RUNTIME-TOKEN-LONG-LIVED` | Algoritmo de firma fijado; access token de vida corta con `exp` y refresh token con rotación | backend-seguridad |
+| `RUNTIME-SESSION-IDLE-NOT-ENFORCED` | El servidor vence la sesión tras el límite de inactividad de la política (AAL2: 30-60 min), no solo el navegador | backend-seguridad |
+| `IDP-NO-PASSWORD-POLICY`, `IDP-PASSWORD-TOO-SHORT`, `IDP-PASSWORD-SHORT-WITHOUT-MFA`, `IDP-PASSWORD-NO-BREACH-CHECK`, `IDP-PASSWORD-COMPOSITION-RULES` | Password Policy en Authentik: 15 caracteres si es el único factor y 8 con MFA, Have I Been Pwned activo, sin cuotas de composición | Configuración de Authentik (regla «Autenticación y sesión») |
+| `IDP-NO-BRUTE-FORCE-PROTECTION` | Reputation Policy en el flujo de autenticación (bloqueo y espera progresiva) | Configuración de Authentik |
+| `IDP-NO-MFA-STAGE`, `IDP-FLOW-WITHOUT-MFA`, `IDP-NO-PHISHING-RESISTANT-MFA`, `IDP-MFA-SMS-ONLY` | Authenticator Validation en cada flujo de autenticación, con WebAuthn y TOTP; SMS solo de respaldo | Configuración de Authentik |
+| `IDP-SESSION-TOO-LONG`, `IDP-ACCESS-TOKEN-LONG-LIVED`, `IDP-REFRESH-TOKEN-LONG-LIVED` | Duración de sesión del User Login Stage y vigencia de tokens del proveedor OAuth2 dentro de la política de sesión | Configuración de Authentik |
 | `SMART-TESTS-ACCESS-CONTROL-FAILURE` | Un rol sin permiso no ve ni ejecuta la función (403 en el backend, opción oculta en la UI) | bdd-frontend-playwright |
 | `SMART-TESTS-FORM-INVALID-SUBMITTED` | El formulario no se envía con datos inválidos (validación en cliente y servidor) | generacion-componentes-ts |
 | `SMART-TESTS-FORM-NO-FIELD-ERROR` | Cada campo inválido muestra su mensaje junto al campo | frontend-heuristicas-usabilidad |
@@ -309,9 +320,12 @@ sobre lo ya publicado: no se previenen desde el código; se atienden retirando l
 ## 11. Uso de modelos de IA en la aplicación
 | Regla | Haz esto | Skill |
 |---|---|---|
-| `OWASP-LLM01-PROMPT-INJECTION` | Separar instrucciones de datos del usuario, validar la salida y nunca ejecutar lo que devuelve el modelo | reglas-globales-org |
-| `OWASP-LLM02-PII-PROMPT-LEAK` | Redactar PII y secretos antes de enviarlos al proveedor | reglas-globales-org |
-| `OWASP-LLM06-EXCESSIVE-AGENCY` | Acciones del agente por lista permitida y con aprobación humana si son destructivas | reglas-globales-org |
+| `OWASP-LLM01-PROMPT-INJECTION` / `OWASP-LLM01-PROMPT-INJECTION-JS` | Separar instrucciones de datos del usuario, validar la salida y nunca ejecutar lo que devuelve el modelo | seguridad-apps-ia |
+| `OWASP-LLM02-PII-PROMPT-LEAK` / `OWASP-LLM02-FRONTEND-API-KEY` | Redactar PII y secretos; nunca incluir API keys ni `dangerouslyAllowBrowser: true` en frontend | seguridad-apps-ia |
+| `OWASP-LLM05-IMPROPER-OUTPUT-HANDLING` | Nunca pasar la salida de un modelo a `eval`/`Function`/`innerHTML`/`dangerouslySetInnerHTML`/SQL sin sanitizar | seguridad-apps-ia |
+| `OWASP-LLM06-EXCESSIVE-AGENCY` | Acciones del agente por lista permitida y con aprobación humana si son destructivas; sin `exec`/`subprocess` directo | seguridad-apps-ia |
+| `OWASP-LLM10-UNBOUNDED-CONSUMPTION` | Toda llamada o cliente LLM debe especificar `max_tokens`/`max_output_tokens` y `timeout` | seguridad-apps-ia |
+| `LLM-DAST-PROMPT-INJECTION` / `LLM-DAST-SYSTEM-PROMPT-LEAK` / `LLM-DAST-OUTPUT-XSS` | Aislar system prompt frente a inyección dinámica, no revelar instrucciones internas y codificar HTML en respuestas de chat | seguridad-apps-ia |
 
 ---
 
@@ -326,6 +340,6 @@ sobre lo ya publicado: no se previenen desde el código; se atienden retirando l
 
 ## 13. Marcadores (no son defectos)
 Indican que un motor corrió o etiquetan una categoría: `CIS-BENCHMARK-AUDIT`, `OS-PATCH-AUDIT`, `TLS-AUDIT`, `DNS-SECURITY-AUDIT`,
-`CMMI-GIT-HISTORY-CHECK`, `SONARQUBE-QUALITY-GATE`, `TRIVY-REPO`, `GITLAB-CONFIG-AUDIT`, `AUTHZ-DAST-NO-CREDS`, `RUNTIME-SESSION-NOT-EXERCISED`,
+`CMMI-GIT-HISTORY-CHECK`, `SONARQUBE-QUALITY-GATE`, `TRIVY-REPO`, `GITLAB-CONFIG-AUDIT`, `AUTHZ-DAST-NO-CREDS`, `RUNTIME-SESSION-NOT-EXERCISED`, `RUNTIME-LOGOUT-NOT-EXERCISED`, `IDP-CONFIG-AUDIT`,
 `STRIDE-SPOOFING`, `STRIDE-REPUDIATION`, `STRIDE-INFO-DISCLOSURE`. Un «0 hallazgos» solo vale donde el motor correspondiente corrió y
 cubre ese lenguaje.

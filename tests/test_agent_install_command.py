@@ -27,8 +27,8 @@ class TestAgentInstallCommand(unittest.TestCase):
         self._stack.enter_context(mock.patch.object(db_manager, "get_db_cursor", shared_cursor))
         self._stack.enter_context(mock.patch.dict("os.environ", {"API_SERVICE_TOKEN": "t" * 40, "API_AUTH_MODE": "enforce"}))
         cur = self.conn.cursor()
-        cur.execute("INSERT INTO infra_inventory (asset_name, asset_type, endpoint) VALUES ('test-agent-linux', 'SERVER', '192.0.2.25')")
-        cur.execute("INSERT INTO infra_inventory (asset_name, asset_type, endpoint) VALUES ('test-agent-win', 'SERVER_WINDOWS', '192.0.2.24')")
+        cur.execute("INSERT INTO infra_inventory (asset_name, asset_type, endpoint) VALUES ('test-agent-linux', 'SERVER', '192.0.2.26')")
+        cur.execute("INSERT INTO infra_inventory (asset_name, asset_type, endpoint) VALUES ('test-agent-win', 'SERVER_WINDOWS', '192.0.2.25')")
         from main import app
         self.c = TestClient(app)
         self.auth = {"Authorization": "Bearer " + "t" * 40}

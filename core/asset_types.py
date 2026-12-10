@@ -62,7 +62,7 @@ def scan_target_allowed(endpoint: str) -> Tuple[bool, str]:
 
 def url_scan_target(asset_name: str, endpoint: str) -> str:
     """The URL to scan for a URL-type asset. The form can store the full URL as the name and only the host as the endpoint
-    (seen 2026-11-13: name 'http://192.0.2.12/fe-.../auth/login', endpoint '192.0.2.12'), which made every web scanner receive a
+    (seen 2026-11-13: name 'http://192.0.2.13/fe-.../auth/login', endpoint '192.0.2.13'), which made every web scanner receive a
     scheme-less address. Prefer the endpoint when it is a URL; otherwise the name when it is a URL on that same host;
     otherwise http://<endpoint>."""
     e = (endpoint or "").strip()

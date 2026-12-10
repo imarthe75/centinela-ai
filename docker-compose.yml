@@ -83,7 +83,15 @@ services:
     - AUTHENTIK_CLIENT_ID=${AUTHENTIK_CLIENT_ID:-centinela-ai}
     - AUTHENTIK_CLIENT_SECRET=${AUTHENTIK_CLIENT_SECRET}
     - AUTHENTIK_INTERNAL_URL=${AUTHENTIK_INTERNAL_URL:-https://auth.example.internal}
-    - GITLAB_URL=${GITLAB_URL:-http://192.0.2.14}
+    # Authentik configuration audit (auditors/auditor_idp_config.py): read-only service-account token; empty = audit off
+    - AUTHENTIK_API_TOKEN=${AUTHENTIK_API_TOKEN:-}
+    - AUTHENTIK_API_URL=${AUTHENTIK_API_URL:-}
+    - AUTHENTIK_AUDIT_ASSET=${AUTHENTIK_AUDIT_ASSET:-}
+    - AUTHENTIK_VERIFY_TLS=${AUTHENTIK_VERIFY_TLS:-true}
+    - AUTH_CA_BUNDLE=${AUTH_CA_BUNDLE:-}
+    # Runtime session audit: idle-timeout probe in minutes (0 = off; e.g. 35 for a 30-minute policy). Each run then waits that long.
+    - RUNTIME_IDLE_PROBE_MINUTES=${RUNTIME_IDLE_PROBE_MINUTES:-0}
+    - GITLAB_URL=${GITLAB_URL:-http://192.0.2.15}
     - GITLAB_TOKEN=${GITLAB_TOKEN}
     - SONAR_HOST_URL=${SONAR_HOST_URL:-http://centinela-sonarqube:9000}
     - SONAR_TOKEN=${SONAR_TOKEN}
@@ -190,7 +198,7 @@ services:
     - aura-network
     ports:
     # REVERTED 2026-08-11, RE-ATTEMPTED DIFFERENTLY 2026-08-14: the 08-11 attempt bound to the
-    # host's specific external interface IP (192.0.2.17), which silently excluded VPN-tunnel
+    # host's specific external interface IP (192.0.2.18), which silently excluded VPN-tunnel
     # traffic arriving on a different interface -- that failure mode does not apply to loopback,
     # since nginx (host-level, /etc/nginx/sites-available/centinela) always reaches 127.0.0.1
     # regardless of which interface a request actually arrived on. Confirmed live 2026-08-14:
@@ -434,7 +442,7 @@ services:
 
   # SonarQube Community Edition -- real code quality/security analysis for GitLab repos
   # (auditors/auditor_sonarqube.py), separate from the SonarQube instance already running on
-  # another server (different DB: centinela_sonarqube_db on 192.0.2.15, not sonarqube_db, to
+  # another server (different DB: centinela_sonarqube_db on 192.0.2.16, not sonarqube_db, to
   # avoid colliding with that unrelated instance). Requires vm.max_map_count>=262144 on the
   # real host for its bundled Elasticsearch -- see .agent/STATE.md / CLAUDE.md for the
   # one-time sysctl step; this service will crash-loop without it.

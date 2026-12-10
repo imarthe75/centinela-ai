@@ -1,6 +1,6 @@
 ---
 name: estandares-desarrollo-org
-description: Estándares obligatorios de desarrollo para todos los proyectos org — código real, documentación (código, OpenAPI, base de datos), seguridad verificada, base de datos con auditoría, reglas por lenguaje (Java/Spring Boot, Angular/TypeScript, Python, SQL) y evidencia CMMI/ISO — con la skill que aplica en cada caso y plantillas AGENTS.md/CLAUDE.md para la raíz del proyecto. Cárgala junto con reglas-globales-org al iniciar trabajo en un proyecto.
+description: "Estándares obligatorios de desarrollo para todos los proyectos org — código real, documentación (código, OpenAPI, base de datos), seguridad verificada, base de datos con auditoría, reglas por lenguaje (Java/Spring Boot, Angular/TypeScript, Python, SQL) y evidencia CMMI/ISO — con la skill que aplica en cada caso y plantillas AGENTS.md/CLAUDE.md para la raíz del proyecto. Cárgala junto con reglas-globales-org al iniciar trabajo en un proyecto."
 ---
 
 # Estándares de desarrollo org

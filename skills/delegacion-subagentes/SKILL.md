@@ -1,6 +1,6 @@
 ---
 name: delegacion-subagentes
-description: Cómo encargar trabajo a otro agente (subagente de Claude Code, Gemini, otro modelo o una persona) sin perder información — encargo completo, entrega por archivo, paralelo solo lo independiente, límite de reintentos y verificación del resultado antes de darlo por hecho. Úsala cuando un agente vaya a delegar una tarea, coordinar varios agentes o integrar el trabajo que otro entregó.
+description: "Cómo encargar trabajo a otro agente (subagente de Claude Code, Gemini, otro modelo o una persona) sin perder información — encargo completo, entrega por archivo, paralelo solo lo independiente, límite de reintentos y verificación del resultado antes de darlo por hecho. Úsala cuando un agente vaya a delegar una tarea, coordinar varios agentes o integrar el trabajo que otro entregó."
 ---
 
 # Delegación a subagentes

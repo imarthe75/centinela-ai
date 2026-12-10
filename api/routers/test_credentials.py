@@ -93,6 +93,7 @@ class LoginUi(BaseModel):
     user_selector: str = ""
     pass_selector: str = ""
     submit_selector: str = ""
+    logout_selector: str = ""          # CSS selector of the "log out" control, tried before the generic texts (runtime-session)
 
 
 class AuthzScope(BaseModel):

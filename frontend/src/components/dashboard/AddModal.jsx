@@ -134,21 +134,21 @@ export default function AddModal() {
                                             className="w-full bg-[#0F172A] border border-slate-800 rounded-2xl p-4 text-white font-bold text-sm focus:ring-2 focus:ring-[#06B6D4] outline-none"
                                             placeholder={
                                                 newAsset.asset_type === 'GITLAB'
-                                                    ? 'ej. http://192.0.2.14 o https://gitlab.example.internal'
+                                                    ? 'ej. http://192.0.2.15 o https://gitlab.example.internal'
                                                     : newAsset.asset_type === 'WORKSTATION'
-                                                    ? 'ej. 192.0.2.30, 2001:db8::1 o mi-laptop.local'
+                                                    ? 'ej. 192.0.2.31, 2001:db8::1 o mi-laptop.local'
                                                     : newAsset.asset_type === 'CISCO_NETWORK'
-                                                    ? 'ej. 192.0.2.29 o [2001:db8::1] (IP del Switch)'
+                                                    ? 'ej. 192.0.2.30 o [2001:db8::1] (IP del Switch)'
                                                     : newAsset.asset_type === 'VMWARE_ESXI'
-                                                    ? 'ej. 192.0.2.9 o 2001:db8::10 (IP del host ESXi)'
-                                                    : 'ej. 192.0.2.31, [2001:db8::1], postgres://db..., https://api...'
+                                                    ? 'ej. 192.0.2.10 o 2001:db8::10 (IP del host ESXi)'
+                                                    : 'ej. 192.0.2.32, [2001:db8::1], postgres://db..., https://api...'
                                             }
                                             value={newAsset.endpoint}
                                             onChange={(e) => setNewAsset({...newAsset, endpoint: e.target.value})}
                                         />
                                         <p className="text-[11px] text-slate-500 mt-1.5 flex items-center gap-2 font-medium">
                                             <Globe size={10} className="text-[#06B6D4]" />
-                                            Soporta <span className="text-[#06B6D4]">IPv4</span> (192.0.2.29), <span className="text-[#06B6D4]">IPv6</span> (2001:db8::1 o [::1]) y <span className="text-[#06B6D4]">FQDN</span> (servidor.local)
+                                            Soporta <span className="text-[#06B6D4]">IPv4</span> (192.0.2.30), <span className="text-[#06B6D4]">IPv6</span> (2001:db8::1 o [::1]) y <span className="text-[#06B6D4]">FQDN</span> (servidor.local)
                                         </p>
                                     </div>
 
