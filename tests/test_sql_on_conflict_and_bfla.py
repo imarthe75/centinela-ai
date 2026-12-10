@@ -3,7 +3,7 @@ import tempfile
 from pathlib import Path
 import unittest
 
-from auditors import auditor_arch_rules, auditor_authz
+from auditors import auditor_arch_rules, auditor_authz, auditor_master_vulnerabilities
 
 
 class SqlOnConflictAndBflaTest(unittest.TestCase):
@@ -95,6 +95,19 @@ class SqlOnConflictAndBflaTest(unittest.TestCase):
             bfla = [f for f in findings if f["cve_id"] == "AUTHZ-OBJECT-WITHOUT-FUNCTION"]
             files = {Path(f["file"]).name for f in bfla}
             self.assertEqual(files, {"CalificacionController.java", "routes.py"})
+
+    def test_springboot_csrf_only_fires_on_java_or_kt(self):
+        snippet = 'http.csrf().disable()'
+        py_hits = [
+            f for f in auditor_master_vulnerabilities.scan_sast_code("auditors/auditor_authz.py", f'desc = "{snippet}"')
+            if f["cve_id"] == "SPRINGBOOT-CSRF-DISABLED"
+        ]
+        self.assertEqual(py_hits, [])
+        java_hits = [
+            f for f in auditor_master_vulnerabilities.scan_sast_code("SecurityConfig.java", snippet)
+            if f["cve_id"] == "SPRINGBOOT-CSRF-DISABLED"
+        ]
+        self.assertEqual(len(java_hits), 1)
 
 
 if __name__ == "__main__":

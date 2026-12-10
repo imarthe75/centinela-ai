@@ -271,6 +271,168 @@ def get_ai_eval_metrics(rules_created_by_prefix: str = "seed:proyecto-a_Hallazgo
         return compute_eval_metrics(cur, prefix_filter=rules_created_by_prefix)
 
 
+class GoldDatasetEntryIn(BaseModel):
+    finding_fingerprint: str
+    rule_id: str
+    asset_name: str
+    expected_verdict: str
+    vuln_id: Optional[str] = None
+    expected_real_severity: Optional[str] = None
+    prompt_version: Optional[str] = None
+    notes: str = ""
+
+
+@router.get(
+    "/api/ai-tokens/gold-dataset",
+    summary="Lista ejemplos curados del dataset dorado IA",
+    description="Devuelve los hallazgos activos revisados por humanos en `public.ai_gold_dataset` y el conteo mínimo recomendado.",
+)
+def list_ai_gold_dataset(rule_id: Optional[str] = None, limit: int = 100):
+    """Lista entradas activas del dataset dorado humano para evaluación IA."""
+    from core import db_manager
+    safe_limit = max(1, min(int(limit or 100), 500))
+    clauses = ["active = true"]
+    params: List[Any] = []
+    if rule_id:
+        clauses.append("rule_id = %s")
+        params.append(rule_id.strip())
+    where_sql = " AND ".join(clauses)
+    with db_manager.get_db_cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM public.ai_gold_dataset WHERE active = true")
+        active_total = int(cur.fetchone()[0] or 0)
+        cur.execute(
+            f"""SELECT id::text, finding_fingerprint, vuln_id::text, rule_id, asset_name,
+                       expected_verdict, expected_real_severity, prompt_version,
+                       reviewed_by, notes, created_at, updated_at
+                FROM public.ai_gold_dataset
+                WHERE {where_sql}
+                ORDER BY updated_at DESC
+                LIMIT %s""",
+            (*params, safe_limit),
+        )
+        items = [
+            {
+                "id": r[0],
+                "finding_fingerprint": r[1],
+                "vuln_id": r[2],
+                "rule_id": r[3],
+                "asset_name": r[4],
+                "expected_verdict": r[5],
+                "expected_real_severity": r[6],
+                "prompt_version": r[7],
+                "reviewed_by": r[8],
+                "notes": r[9],
+                "created_at": r[10].isoformat() if r[10] else None,
+                "updated_at": r[11].isoformat() if r[11] else None,
+            }
+            for r in cur.fetchall()
+        ]
+    return {"active_total": active_total, "min_recommended_sample": 30, "items": items}
+
+
+@router.post(
+    "/api/ai-tokens/gold-dataset",
+    summary="Registra o actualiza una etiqueta humana en el dataset dorado IA",
+    description="Permite a analistas y administradores registrar o actualizar el veredicto esperado de un hallazgo en `public.ai_gold_dataset`.",
+)
+def upsert_ai_gold_dataset(body: GoldDatasetEntryIn, request: Request):
+    """Inserta o actualiza por `finding_fingerprint` un ejemplo etiquetado en `public.ai_gold_dataset`."""
+    import uuid
+    from core import db_manager
+
+    fp = (body.finding_fingerprint or "").strip()
+    rule_id = (body.rule_id or "").strip()
+    asset_name = (body.asset_name or "").strip()
+    verdict = (body.expected_verdict or "").strip().upper()
+    if not fp or len(fp) > 128 or not rule_id or len(rule_id) > 128 or not asset_name or len(asset_name) > 512:
+        raise HTTPException(status_code=422, detail="finding_fingerprint, rule_id y asset_name son obligatorios.")
+    if verdict not in ("CONFIRMED", "FALSE_POSITIVE", "CONDITIONAL"):
+        raise HTTPException(status_code=422, detail="expected_verdict debe ser CONFIRMED, FALSE_POSITIVE o CONDITIONAL.")
+
+    vuln_uuid = None
+    if body.vuln_id:
+        try:
+            vuln_uuid = str(uuid.UUID(body.vuln_id.strip()))
+        except ValueError:
+            raise HTTPException(status_code=422, detail="vuln_id inválido.")
+
+    claims = getattr(request.state, "user", None) or {}
+    reviewer = str(
+        claims.get("preferred_username")
+        or claims.get("email")
+        or claims.get("sub")
+        or "service-token"
+    )[:120]
+
+    with db_manager.get_db_cursor() as cur:
+        cur.execute(
+            """INSERT INTO public.ai_gold_dataset
+                   (finding_fingerprint, vuln_id, rule_id, asset_name, expected_verdict,
+                    expected_real_severity, prompt_version, reviewed_by, notes, active)
+               VALUES (%s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, true)
+               ON CONFLICT (finding_fingerprint) DO UPDATE SET
+                   vuln_id                = COALESCE(EXCLUDED.vuln_id, public.ai_gold_dataset.vuln_id),
+                   rule_id                = EXCLUDED.rule_id,
+                   asset_name             = EXCLUDED.asset_name,
+                   expected_verdict       = EXCLUDED.expected_verdict,
+                   expected_real_severity = EXCLUDED.expected_real_severity,
+                   prompt_version         = EXCLUDED.prompt_version,
+                   reviewed_by            = EXCLUDED.reviewed_by,
+                   notes                  = EXCLUDED.notes,
+                   active                 = true,
+                   updated_at             = now()
+               RETURNING id::text""",
+            (
+                fp,
+                vuln_uuid,
+                rule_id,
+                asset_name,
+                verdict,
+                (body.expected_real_severity or "").strip()[:32] or None,
+                (body.prompt_version or "").strip()[:64] or None,
+                reviewer,
+                (body.notes or "")[:2000],
+            ),
+        )
+        row_id = cur.fetchone()[0]
+    return {
+        "status": "ok",
+        "id": row_id,
+        "finding_fingerprint": fp,
+        "expected_verdict": verdict,
+        "reviewed_by": reviewer,
+    }
+
+
+@router.delete(
+    "/api/ai-tokens/gold-dataset/{entry_id}",
+    summary="Desactiva una entrada del dataset dorado IA",
+    description="Realiza desactivación lógica (`active = false`) sobre una etiqueta del dataset dorado por UUID.",
+)
+def deactivate_ai_gold_dataset(entry_id: str):
+    """Desactiva lógicamente una entrada activa en `public.ai_gold_dataset`."""
+    import uuid
+    from core import db_manager
+
+    try:
+        uid = str(uuid.UUID(entry_id.strip()))
+    except ValueError:
+        raise HTTPException(status_code=422, detail="entry_id inválido.")
+
+    with db_manager.get_db_cursor() as cur:
+        cur.execute(
+            """UPDATE public.ai_gold_dataset
+               SET active = false, updated_at = now()
+               WHERE id = %s::uuid AND active = true
+               RETURNING id::text""",
+            (uid,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Entrada no encontrada o ya desactivada.")
+    return {"status": "deactivated", "id": row[0]}
+
+
 _health_cache = {"ts": 0.0, "data": None}
 
 _health_compute_lock = _threading.Lock()

@@ -435,8 +435,20 @@ def scan_sast_code(file_path: str, content: str) -> List[Dict[str, Any]]:
         (r'JdkSerializationRedisSerializer', "REDIS-JDK-SERIALIZATION", "HIGH", "Insecure Java JDK serialization used in Redis cache config (CWE-502)."),
         (r'Files\.readAllBytes|byte\[\]\s+\w+\s*=\s*.*?readAllBytes', "OOM-BYTE-ARRAY-STREAMING", "MEDIUM", "Loading entire file into byte[] array risks Heap Out-Of-Memory. Use InputStream/StreamingResponseBody.")
     ]
+    _JAVA_ONLY_BACKEND_RULES = (
+        "SPRINGBOOT-CSRF-DISABLED",
+        "SPRINGBOOT-NATIVE-QUERY-RISK",
+        "BACKDOOR-SANDBOX-CONTROLLER",
+        "JVM-GLOBAL-SSL-BYPASS",
+        "JWT-IN-URL-PARAM",
+        "REDIS-JDK-SERIALIZATION",
+        "OOM-BYTE-ARRAY-STREAMING",
+    )
+    is_java_or_kt = filename.lower().endswith((".java", ".kt"))
     for idx, line in enumerate(lines, 1):
         for pattern, rule_id, severity, desc in backend_db_patterns:
+            if rule_id in _JAVA_ONLY_BACKEND_RULES and not is_java_or_kt:
+                continue
             if re.search(pattern, line, re.IGNORECASE):
                 findings.append({
                     "cve_id": rule_id,

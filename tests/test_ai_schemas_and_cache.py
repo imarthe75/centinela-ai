@@ -147,6 +147,48 @@ class AiSchemasAndCacheTest(unittest.TestCase):
         self.assertIn("riesgo_detectado", out)
         self.assertEqual(stub.calls, 2)
 
+    def test_gold_dataset_crud_and_rbac(self):
+        from fastapi.testclient import TestClient
+        from core import auth
+        from main import app
+
+        client = TestClient(app)
+        headers = {"Authorization": "Bearer " + "a" * 40}
+        viewer_claims = {"sub": "u-viewer", "preferred_username": "viewer1", "groups": ["Centinela Viewer"]}
+        analyst_claims = {"sub": "u-analyst", "preferred_username": "analyst1", "groups": ["Centinela Analyst"]}
+        env = {"API_AUTH_MODE": "enforce", "API_ROLE_MODE": "enforce", "ACCESS_SCOPE_DEFAULT": "all"}
+        payload = {
+            "finding_fingerprint": "fp-gold-rbac-1",
+            "rule_id": "AUTHZ-NO-METHOD-AUTHZ",
+            "asset_name": "GitLab/org/svc",
+            "expected_verdict": "CONFIRMED",
+            "notes": "Confirmado en revisión manual",
+        }
+
+        with mock.patch.dict("os.environ", env):
+            with mock.patch.object(auth, "verify_token", lambda _t: viewer_claims):
+                self.assertEqual(client.get("/api/ai-tokens/gold-dataset", headers=headers).status_code, 200)
+                self.assertEqual(client.post("/api/ai-tokens/gold-dataset", json=payload, headers=headers).status_code, 403)
+
+            with mock.patch.object(auth, "verify_token", lambda _t: analyst_claims):
+                post_res = client.post("/api/ai-tokens/gold-dataset", json=payload, headers=headers)
+                self.assertEqual(post_res.status_code, 200)
+                created = post_res.json()
+                self.assertEqual(created["reviewed_by"], "analyst1")
+                entry_id = created["id"]
+
+                listed = client.get("/api/ai-tokens/gold-dataset", headers=headers).json()
+                self.assertTrue(any(it["id"] == entry_id for it in listed["items"]))
+
+                with mock.patch.object(auth, "verify_token", lambda _t: viewer_claims):
+                    self.assertEqual(client.delete(f"/api/ai-tokens/gold-dataset/{entry_id}", headers=headers).status_code, 403)
+
+                self.assertEqual(client.delete("/api/ai-tokens/gold-dataset/not-a-uuid", headers=headers).status_code, 422)
+                del_res = client.delete(f"/api/ai-tokens/gold-dataset/{entry_id}", headers=headers)
+                self.assertEqual(del_res.status_code, 200)
+                self.assertEqual(del_res.json()["status"], "deactivated")
+                self.assertEqual(client.delete(f"/api/ai-tokens/gold-dataset/{entry_id}", headers=headers).status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

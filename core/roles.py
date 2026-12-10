@@ -37,7 +37,7 @@ ANALYST_WRITE_PREFIXES = (
     "/api/gitlab/scan", "/api/gitlab/scan-project/", "/api/gitlab/projects/", "/api/gitlab/rescan-changed", "/api/gitlab/changes/refresh",
     "/api/gitlab/autofix/", "/api/gitlab/mr-review/", "/api/scan/", "/api/cis-benchmark/check/", "/api/os-patch/check/",
     "/api/tls/check/", "/api/dns/check", "/api/inventory/test-connection", "/api/investigate/runtime", "/api/ai-tokens/probe",
-    "/api/compliance/resident-loop",
+    "/api/ai-tokens/gold-dataset", "/api/compliance/resident-loop",
 )
 ANALYST_WRITE_PATTERNS = (("/api/inventory/", "/ping"),)   # (prefix, suffix)
 

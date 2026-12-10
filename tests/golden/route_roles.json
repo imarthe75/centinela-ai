@@ -1,5 +1,6 @@
 {
  "DELETE /api/access-scopes/{scope_id}": "Admin",
+ "DELETE /api/ai-tokens/gold-dataset/{entry_id}": "Analyst",
  "DELETE /api/api-tokens/{token_id}": "Viewer",
  "DELETE /api/inventory": "Admin",
  "DELETE /api/suppressions/{sid}": "Analyst",
@@ -11,6 +12,7 @@
  "GET /api/agent/install-script": "Viewer",
  "GET /api/ai-tokens": "Viewer",
  "GET /api/ai-tokens/eval-metrics": "Viewer",
+ "GET /api/ai-tokens/gold-dataset": "Viewer",
  "GET /api/alerts/runtime": "Viewer",
  "GET /api/api-tokens": "Viewer",
  "GET /api/audit/cmmi-v3-report": "Viewer",
@@ -107,6 +109,7 @@
  "GET /openapi.json": "Viewer",
  "GET /redoc": "Viewer",
  "POST /api/access-scopes": "Admin",
+ "POST /api/ai-tokens/gold-dataset": "Analyst",
  "POST /api/ai-tokens/probe": "Analyst",
  "POST /api/api-tokens": "Viewer",
  "POST /api/cis-benchmark/check/{asset_name}": "Analyst",
