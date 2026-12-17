@@ -559,53 +559,70 @@ _MOBILE_SENSITIVE_KEY_RE = re.compile(
     re.IGNORECASE,
 )
 _MOBILE_STORAGE_RE = re.compile(
-    r"(?:AsyncStorage\.setItem|SharedPreferences[^\n]*\.putString|UserDefaults\.standard\.set)\s*\([^)]*"
+    r"(?:"
+    r"AsyncStorage\.setItem"
+    r"|(?:SharedPreferences|prefs|preferences)[^\n]*\.putString"
+    r"|(?:SharedPreferences|prefs|sharedPreferences|preferences)[^\n]*\.setString(?:List)?"
+    r"|GetStorage\([^)]*\)\.write"
+    r"|UserDefaults(?:\.standard|\([^)]*\))\.set"
+    r"|@AppStorage"
+    r"|(?:Preferences|Storage)\.set\s*\(\s*\{[^}]*?\bkey\s*:\s*['\"][^'\"]*"
+    r"|Preferences(?:\.Default)?\.Set"
+    r")\s*(?:\(\s*)?[^;)\n]*"
     + _MOBILE_SENSITIVE_KEY_RE.pattern,
-    re.IGNORECASE,
+    re.IGNORECASE | re.DOTALL,
 )
 _MOBILE_PUBLIC_ENV_SECRET_RE = re.compile(
+    r"(?:"
     r"\bEXPO_PUBLIC_[A-Z0-9_]*(?:SECRET|PRIVATE_KEY|PASSWORD|API_KEY|CLIENT_SECRET|ACCESS_TOKEN)\b"
+    r"|String\.fromEnvironment\(\s*['\"][A-Z0-9_]*(?:SECRET|PRIVATE_KEY|PASSWORD|API_KEY|CLIENT_SECRET|ACCESS_TOKEN)['\"]"
+    r"|--dart-define\s*=?\s*[A-Z0-9_]*(?:SECRET|PRIVATE_KEY|PASSWORD|API_KEY|CLIENT_SECRET|ACCESS_TOKEN)\b"
+    r"|buildConfigField\s*\(?\s*['\"]String['\"]\s*,\s*['\"][A-Z0-9_]*(?:SECRET|PRIVATE_KEY|PASSWORD|API_KEY|CLIENT_SECRET|ACCESS_TOKEN)['\"]"
+    r")"
+)
+_MOBILE_TLS_BYPASS_RE = re.compile(
+    r"(?:"
+    r"badCertificateCallback\s*=\s*\([^)]*\)\s*(?:=>\s*true|\{\s*return\s+true\s*;?\s*\})"
+    r"|\b(?:TrustAllCerts|ALLOW_ALL_HOSTNAME_VERIFIER|DisabledTrustEvaluator)\b"
+    r"|HostnameVerifier\s*\{[^}]*return\s+true"
+    r"|override\s+fun\s+verify\s*\([^)]*\)\s*(?:=\s*true|\{[^}]*return\s+true)"
+    r"|allowsInvalidSSLCertificates\s*=\s*true"
+    r"|ServerCertificateCustomValidationCallback\s*=\s*\([^)]*\)\s*=>\s*true"
+    r")",
+    re.DOTALL,
+)
+_MOBILE_WEBVIEW_INJECTION_RE = re.compile(
+    r"(?:allowUniversalAccessFromFileURLs\s*(?:=|:|\{)\s*true"
+    r"|allowFileAccessFromFileURLs\s*(?:=|:|\{)\s*true"
+    r"|setAllow(?:Universal|File)AccessFromFileURLs\(\s*true\s*\))"
 )
 
 
-def _scan_mobile_security(file_path: str, content: str) -> List[Dict[str, Any]]:
-    """Reglas OWASP MASVS v2.1 decidibles por archivo (almacenamiento inseguro, EXPO_PUBLIC, tráfico claro, backup)."""
+def _scan_mobile_manifests(file_path: str, base: str, content: str) -> List[Dict[str, Any]]:
+    """Checks AndroidManifest.xml, network_security_config.xml and Info.plist for mobile MASVS flags."""
     out: List[Dict[str, Any]] = []
-    norm = (file_path or "").replace("\\", "/")
-    base = os.path.basename(norm)
-    is_code = norm.endswith((".ts", ".tsx", ".js", ".jsx", ".kt", ".java", ".swift", ".dart")) and not norm.endswith(".d.ts")
-    is_env = base == ".env" or base.startswith(".env.")
-
-    if is_code or is_env:
-        for idx, raw in enumerate(content.splitlines(), 1):
-            stripped = raw.strip()
-            if stripped.startswith(("#", "//", "*")):
-                continue
-            if is_code and _MOBILE_STORAGE_RE.search(stripped):
-                out.append(_f(
-                    "MOBILE-INSECURE-TOKEN-STORAGE", "HIGH", file_path, idx,
-                    "Credencial, token o dato sensible guardado en AsyncStorage/SharedPreferences/UserDefaults en texto claro "
-                    "(OWASP MASVS-STORAGE). Usa almacenamiento cifrado por hardware (`expo-secure-store` / Keystore / Keychain).",
-                ))
-            if _MOBILE_PUBLIC_ENV_SECRET_RE.search(stripped):
-                out.append(_f(
-                    "MOBILE-PUBLIC-ENV-SECRET", "CRITICAL", file_path, idx,
-                    "Variable `EXPO_PUBLIC_*` con nombre de secreto/credencial: todo `EXPO_PUBLIC_*` se incrusta legible en el paquete "
-                    "`.apk`/`.ipa` (OWASP MASVS-CODE). Mueve el secreto al backend/BFF.",
-                ))
-
     if base == "AndroidManifest.xml":
         if re.search(r'android:usesCleartextTraffic\s*=\s*"true"', content):
-            idx = _line(content, content.find("usesCleartextTraffic"))
             out.append(_f(
-                "MOBILE-CLEARTEXT-TRAFFIC", "HIGH", file_path, idx,
+                "MOBILE-CLEARTEXT-TRAFFIC", "HIGH", file_path, _line(content, content.find("usesCleartextTraffic")),
                 "`android:usesCleartextTraffic=\"true\"` habilita HTTP sin cifrar (OWASP MASVS-NETWORK). Exige HTTPS en QA y producción.",
             ))
         if re.search(r'android:allowBackup\s*=\s*"true"', content):
-            idx = _line(content, content.find("allowBackup"))
             out.append(_f(
-                "MOBILE-ANDROID-BACKUP-ENABLED", "MEDIUM", file_path, idx,
+                "MOBILE-ANDROID-BACKUP-ENABLED", "MEDIUM", file_path, _line(content, content.find("allowBackup")),
                 "`android:allowBackup=\"true\"` permite extraer datos locales de la app por ADB/respaldo (OWASP MASVS-STORAGE). Fija `false`.",
+            ))
+        if re.search(r'android:debuggable\s*=\s*"true"', content):
+            out.append(_f(
+                "MOBILE-ANDROID-DEBUGGABLE", "HIGH", file_path, _line(content, content.find("debuggable")),
+                "`android:debuggable=\"true\"` en `AndroidManifest.xml` expone la aplicación a depuración e inspección en dispositivo (OWASP MASVS-RESILIENCE).",
+            ))
+    elif base == "network_security_config.xml":
+        m = re.search(r'<base-config[^>]*cleartextTrafficPermitted\s*=\s*"true"', content)
+        if m:
+            out.append(_f(
+                "MOBILE-CLEARTEXT-TRAFFIC", "HIGH", file_path, _line(content, m.start()),
+                "`<base-config cleartextTrafficPermitted=\"true\">` habilita HTTP claro en toda la app fuera de `<debug-overrides>` (OWASP MASVS-NETWORK).",
             ))
     elif base == "Info.plist":
         m = re.search(r"<key>\s*NSAllowsArbitraryLoads\s*</key>\s*<true\s*/>", content)
@@ -614,6 +631,53 @@ def _scan_mobile_security(file_path: str, content: str) -> List[Dict[str, Any]]:
                 "MOBILE-CLEARTEXT-TRAFFIC", "HIGH", file_path, _line(content, m.start()),
                 "`NSAllowsArbitraryLoads=true` desactiva App Transport Security en iOS permitiendo tráfico HTTP en claro (OWASP MASVS-NETWORK).",
             ))
+    return out
+
+
+def _scan_mobile_security(file_path: str, content: str) -> List[Dict[str, Any]]:
+    """Reglas OWASP MASVS v2.1 multi-stack (RN/Expo, Flutter/Dart, Android Kotlin, iOS Swift, Capacitor y .NET MAUI)."""
+    out: List[Dict[str, Any]] = []
+    norm = (file_path or "").replace("\\", "/")
+    base = os.path.basename(norm)
+    is_code = norm.endswith((".ts", ".tsx", ".js", ".jsx", ".kt", ".kts", ".java", ".swift", ".dart", ".cs", ".gradle")) and not norm.endswith(".d.ts")
+    is_env = base == ".env" or base.startswith(".env.")
+
+    if is_code or is_env:
+        code_lines = []
+        for idx, raw in enumerate(content.splitlines(), 1):
+            stripped = raw.strip()
+            if stripped.startswith(("#", "//", "*")):
+                code_lines.append("")
+                continue
+            code_lines.append(raw)
+            if _MOBILE_PUBLIC_ENV_SECRET_RE.search(stripped):
+                out.append(_f(
+                    "MOBILE-PUBLIC-ENV-SECRET", "CRITICAL", file_path, idx,
+                    "Secreto o credencial expuesto en constante/variable de compilación pública móvil (`EXPO_PUBLIC_*`, "
+                    "`String.fromEnvironment`/`--dart-define`, `buildConfigField`) (OWASP MASVS-CODE). Mueve el secreto al backend/BFF.",
+                ))
+        if is_code:
+            code_text = "\n".join(code_lines)
+            for m in _MOBILE_STORAGE_RE.finditer(code_text):
+                out.append(_f(
+                    "MOBILE-INSECURE-TOKEN-STORAGE", "HIGH", file_path, _line(code_text, m.start()),
+                    "Credencial, token o dato sensible guardado sin cifrado por hardware (AsyncStorage / SharedPreferences / "
+                    "UserDefaults / Preferences) (OWASP MASVS-STORAGE). Usa Keystore/Keychain cifrado.",
+                ))
+            for m in _MOBILE_TLS_BYPASS_RE.finditer(code_text):
+                out.append(_f(
+                    "MOBILE-TLS-CERT-BYPASS", "CRITICAL", file_path, _line(code_text, m.start()),
+                    "Deshabilitación de verificación de certificado o hostname TLS en cliente móvil (`badCertificateCallback`, "
+                    "`TrustAllCerts`, `DisabledTrustEvaluator`, `ServerCertificateCustomValidationCallback`) (OWASP MASVS-NETWORK).",
+                ))
+            for m in _MOBILE_WEBVIEW_INJECTION_RE.finditer(code_text):
+                out.append(_f(
+                    "MOBILE-WEBVIEW-JS-INJECTION", "HIGH", file_path, _line(code_text, m.start()),
+                    "WebView con acceso habilitado a archivos/URLs locales `file://` (`allowUniversalAccessFromFileURLs` / "
+                    "`allowFileAccessFromFileURLs`) (OWASP MASVS-PLATFORM). Desactívalo y usa navegador seguro para OIDC.",
+                ))
+
+    out.extend(_scan_mobile_manifests(file_path, base, content))
     return out
 
 
@@ -631,7 +695,12 @@ def scan_arch_rules(file_path: str, content: str) -> List[Dict[str, Any]]:
         return _scan_java_arch(file_path, content) + _scan_sql_on_conflict(file_path, content) + _scan_mobile_security(file_path, content)
     if norm.endswith(".ts") and not norm.endswith(".d.ts"):
         return _scan_angular_ts(file_path, content) + _scan_mobile_security(file_path, content)
-    if norm.endswith((".tsx", ".js", ".jsx", ".kt", ".swift", ".dart")) or base in ("AndroidManifest.xml", "Info.plist") or base == ".env" or base.startswith(".env."):
+    if (
+        norm.endswith((".tsx", ".js", ".jsx", ".kt", ".kts", ".gradle", ".swift", ".dart", ".cs", ".plist"))
+        or base in ("AndroidManifest.xml", "network_security_config.xml", "Info.plist")
+        or base == ".env"
+        or base.startswith(".env.")
+    ):
         return _scan_mobile_security(file_path, content)
     if norm.endswith(".component.html") or norm.endswith(".html"):
         return _scan_angular_template(file_path, content)

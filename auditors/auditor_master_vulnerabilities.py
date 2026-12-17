@@ -1075,7 +1075,7 @@ def run_master_vulnerability_scan(target_dir: str = "/app", asset_id: str = None
                     # .sql files only feed the migration-quality rule (the generic text rules were written for application code)
                     from auditors.auditor_standards_rules import scan_standards_rules
                     all_findings.extend(scan_standards_rules(full_path, content))
-                elif file.endswith((".py", ".js", ".jsx", ".ts", ".tsx", ".sh", ".java", ".html", ".xml", ".properties", ".json", ".yml", ".yaml")) \
+                elif file.endswith((".py", ".js", ".jsx", ".ts", ".tsx", ".sh", ".java", ".html", ".xml", ".properties", ".json", ".yml", ".yaml", ".dart", ".kt", ".kts", ".swift", ".plist", ".cs", ".gradle")) \
                         or (file.startswith("requirements") and file.endswith(".txt")):
                     all_findings.extend(scan_sast_code(full_path, content))
             except Exception as e:

@@ -473,6 +473,76 @@ def audit_composer_json(file_path: str, content: str) -> List[Dict[str, Any]]:
     return _findings_from_osv(deps_with_lines, "Packagist", "composer.json", file_path)
 
 
+def audit_pubspec_lock(file_path: str, content: str) -> List[Dict[str, Any]]:
+    """Audits Flutter/Dart pubspec.lock manifest against OSV.dev (Pub ecosystem)."""
+    deps_with_lines: Dict[str, Tuple[str, int]] = {}
+    in_packages = False
+    cur_pkg = ""
+    cur_line = 1
+    for idx, raw in enumerate(content.splitlines(), 1):
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        if not raw.startswith((" ", "\t")):
+            in_packages = raw.strip() == "packages:"
+            cur_pkg = ""
+            continue
+        if not in_packages:
+            continue
+        pkg_m = re.match(r"^  ([A-Za-z0-9_.-]+):\s*(?:#.*)?$", raw)
+        if pkg_m:
+            cur_pkg = pkg_m.group(1)
+            cur_line = idx
+            continue
+        if cur_pkg:
+            ver_m = re.match(r'^    version:\s*["\']?([0-9][^"\'\s#]*)["\']?', raw)
+            if ver_m:
+                deps_with_lines[cur_pkg] = (ver_m.group(1), cur_line)
+                cur_pkg = ""
+    return _findings_from_osv(deps_with_lines, "Pub", "pubspec.lock", file_path)
+
+
+_GRADLE_DEP_RE = re.compile(
+    r"""\b(?:[a-zA-Z]*[Ii]mplementation|[a-zA-Z]*[Aa]pi|compileOnly|runtimeOnly|kapt|ksp)\s*\(?\s*["']([A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+):([^"'\s:$){}]+)["']"""
+)
+
+
+def audit_gradle_dependencies(file_path: str, content: str) -> List[Dict[str, Any]]:
+    """Audits Android/JVM build.gradle or build.gradle.kts coordinates against OSV.dev (Maven ecosystem)."""
+    deps_with_lines: Dict[str, Tuple[str, int]] = {}
+    for idx, line in enumerate(content.splitlines(), 1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("//", "/*", "*")):
+            continue
+        for m in _GRADLE_DEP_RE.finditer(stripped):
+            coord = m.group(1).lower()
+            ver = m.group(2).strip()
+            if ver and "$" not in ver and "{" not in ver:
+                deps_with_lines[coord] = (ver, idx)
+    manifest_name = os.path.basename(file_path) or "build.gradle"
+    return _findings_from_osv(deps_with_lines, "Maven", manifest_name, file_path)
+
+
+def audit_podfile_lock(file_path: str, content: str) -> List[Dict[str, Any]]:
+    """Audits iOS CocoaPods Podfile.lock manifest against OSV.dev (CocoaPods ecosystem)."""
+    deps_with_lines: Dict[str, Tuple[str, int]] = {}
+    in_pods = False
+    for idx, raw in enumerate(content.splitlines(), 1):
+        if not raw.strip():
+            continue
+        if not raw.startswith((" ", "\t")):
+            in_pods = raw.strip() == "PODS:"
+            continue
+        if not in_pods:
+            continue
+        pod_m = re.match(r"^  -\s+([A-Za-z0-9_.+/-]+)\s*\(([^)\s~>=<]+)\)", raw)
+        if pod_m:
+            pod_name = pod_m.group(1).split("/", 1)[0]
+            ver = pod_m.group(2).strip()
+            if pod_name and ver and pod_name not in deps_with_lines:
+                deps_with_lines[pod_name] = (ver, idx)
+    return _findings_from_osv(deps_with_lines, "CocoaPods", "Podfile.lock", file_path)
+
+
 _ONE_LEVEL_DOWN = {"CRITICAL": "HIGH", "HIGH": "MEDIUM", "MEDIUM": "LOW"}
 
 
@@ -531,6 +601,12 @@ def check_reachability(target_dir: str, package: str, manifest: str) -> str:
             re.compile(rf'import\s+["\']({re.escape(package)})(/[^"\']*)?["\']'),
         ]
         extensions = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")
+    elif manifest == "pubspec.lock":
+        patterns = [
+            re.compile(rf"""import\s+['"]package:{re.escape(package)}(?:/|['"])"""),
+            re.compile(rf"""export\s+['"]package:{re.escape(package)}(?:/|['"])"""),
+        ]
+        extensions = (".dart",)
     else:
         return "REACHABLE"  # unknown manifest type -- don't claim unreachable without real evidence
 
@@ -575,6 +651,12 @@ def run_sca_audit(target_dir: str = "/app", asset_id: str = None) -> List[Dict[s
                         all_findings.extend(audit_go_mod(full_path, content))
                     elif file == "composer.json":
                         all_findings.extend(audit_composer_json(full_path, content))
+                    elif file == "pubspec.lock":
+                        all_findings.extend(audit_pubspec_lock(full_path, content))
+                    elif file in ("build.gradle", "build.gradle.kts"):
+                        all_findings.extend(audit_gradle_dependencies(full_path, content))
+                    elif file == "Podfile.lock":
+                        all_findings.extend(audit_podfile_lock(full_path, content))
                 except Exception as e:
                     print(f"⚠️ [SCA-Auditor] Could not read {full_path}: {e}")
                     outcome.failed(f"read:{full_path}", e)

@@ -412,6 +412,9 @@ RULE_MAP: List[Tuple[re.Pattern, Dict[str, List[str]]]] = [(re.compile(p), m) fo
     (r"^MOBILE-PUBLIC-ENV-SECRET$", _m(top10=["A02", "A05"], asvs=["V14", "V6"], iso=["8.12", "8.24"])),
     (r"^MOBILE-CLEARTEXT-TRAFFIC$", _m(top10=["A02"], asvs=["V9"], iso=["8.24", "8.20"])),
     (r"^MOBILE-ANDROID-BACKUP-ENABLED$", _m(top10=["A05"], asvs=["V8"], iso=["8.12"])),
+    (r"^MOBILE-ANDROID-DEBUGGABLE$", _m(top10=["A05"], asvs=["V14"], iso=["8.9", "8.28"])),
+    (r"^MOBILE-TLS-CERT-BYPASS$", _m(top10=["A02", "A07"], asvs=["V9"], iso=["8.20", "8.24"])),
+    (r"^MOBILE-WEBVIEW-JS-INJECTION$", _m(top10=["A03", "A05"], asvs=["V5", "V14"], iso=["8.28"])),
     # --- calidad / proceso (CMMI) y código mantenible
     # NOTE: no `cmmi=` here on purpose. These code-hygiene rules are proxies, not the evidence the the organization manual asks for in
     # CAR (causal analysis) or PQA (human validation of AI output); CMMI coverage comes only from real evidence collectors

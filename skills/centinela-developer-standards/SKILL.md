@@ -458,12 +458,17 @@ Configura el servidor/proxy así y las pruebas no encuentran nada:
 | `LLM-DAST-PROMPT-INJECTION` / `LLM-DAST-SYSTEM-PROMPT-LEAK` / `LLM-DAST-OUTPUT-XSS` | Sonda dinámica opt-in contra endpoints de chat/asistentes con IA: aislar instrucciones del sistema, no revelar el system prompt y codificar salidas HTML. |
 
 ### 11.8. Aplicaciones Móviles (Android / iOS — OWASP MASVS v2.1)
+Cubre React Native + Expo, Dart + Flutter, Android Kotlin, iOS Swift, Capacitor y .NET MAUI (y SCA móvil sobre `package.json`, `pubspec.lock`, `build.gradle`/`build.gradle.kts` y `Podfile.lock`):
+
 | Regla | Haz esto |
 |---|---|
-| `MOBILE-INSECURE-TOKEN-STORAGE` | Guarda tokens, contraseñas y PII en `expo-secure-store` (Keystore / Keychain), nunca en `AsyncStorage`, `SharedPreferences` o `UserDefaults`. |
-| `MOBILE-PUBLIC-ENV-SECRET` | Nunca expongas secretos ni llaves privadas en `EXPO_PUBLIC_*`; todo valor público queda legible en el binario `.apk`/`.ipa`. |
-| `MOBILE-CLEARTEXT-TRAFFIC` | Exige HTTPS; no dejes `android:usesCleartextTraffic="true"` ni `NSAllowsArbitraryLoads` en `Info.plist`. |
+| `MOBILE-INSECURE-TOKEN-STORAGE` | Guarda tokens, contraseñas y PII en Keystore/Keychain cifrado (`expo-secure-store`, `flutter_secure_storage`, `EncryptedSharedPreferences`, Keychain iOS), nunca en `AsyncStorage`, `shared_preferences`/`GetStorage`, `SharedPreferences`, `UserDefaults`/`@AppStorage` o `Preferences.Set`. |
+| `MOBILE-PUBLIC-ENV-SECRET` | Nunca expongas secretos ni llaves privadas en `EXPO_PUBLIC_*`, `String.fromEnvironment`/`--dart-define` ni `buildConfigField`; todo valor cliente queda legible en el binario `.apk`/`.ipa`. |
+| `MOBILE-CLEARTEXT-TRAFFIC` | Exige HTTPS; no dejes `android:usesCleartextTraffic="true"`, `<base-config cleartextTrafficPermitted="true">` ni `NSAllowsArbitraryLoads` en `Info.plist`. |
 | `MOBILE-ANDROID-BACKUP-ENABLED` | Fija `android:allowBackup="false"` en `AndroidManifest.xml` para evitar extracción de datos por respaldo ADB. |
+| `MOBILE-ANDROID-DEBUGGABLE` | Mantén `android:debuggable="false"` (u omítelo) en el `AndroidManifest.xml` del proyecto. |
+| `MOBILE-TLS-CERT-BYPASS` | Prohibido anular verificación TLS (`badCertificateCallback => true`, `TrustAllCerts`, `ALLOW_ALL_HOSTNAME_VERIFIER`, `DisabledTrustEvaluator`, `allowsInvalidSSLCertificates`, `ServerCertificateCustomValidationCallback => true`). |
+| `MOBILE-WEBVIEW-JS-INJECTION` | Desactiva `allowUniversalAccessFromFileURLs`/`allowFileAccessFromFileURLs` en WebViews y realiza OIDC PKCE en navegador seguro del sistema. |
 
 ---
 

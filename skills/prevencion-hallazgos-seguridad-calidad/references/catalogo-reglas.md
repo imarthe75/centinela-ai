@@ -332,10 +332,13 @@ sobre lo ya publicado: no se previenen desde el código; se atienden retirando l
 ## 11b. Aplicaciones Móviles (Android / iOS — OWASP MASVS v2.1)
 | Regla | Haz esto | Skill |
 |---|---|---|
-| `MOBILE-INSECURE-TOKEN-STORAGE` | Guardar tokens, llaves y PII en **Android Keystore / iOS Keychain** (`expo-secure-store`), nunca en `AsyncStorage`, `SharedPreferences` ni `UserDefaults` | mobile-react-native-expo |
-| `MOBILE-PUBLIC-ENV-SECRET` | Mover secretos y llaves de API/LLM al backend; todo `EXPO_PUBLIC_*` queda expuesto en el `.apk`/`.ipa` | mobile-react-native-expo |
-| `MOBILE-CLEARTEXT-TRAFFIC` | Exigir HTTPS/TLS y mantener `android:usesCleartextTraffic="false"` y ATS activo en `Info.plist` | mobile-react-native-expo |
-| `MOBILE-ANDROID-BACKUP-ENABLED` | Establecer `android:allowBackup="false"` en `AndroidManifest.xml` para evitar extracción de datos locales | mobile-react-native-expo |
+| `MOBILE-INSECURE-TOKEN-STORAGE` | Guardar tokens, llaves y PII en almacenamiento cifrado por hardware (`expo-secure-store`, `flutter_secure_storage`, `EncryptedSharedPreferences`, iOS Keychain), nunca en `AsyncStorage`, `shared_preferences`/`GetStorage`, `SharedPreferences`, `UserDefaults`, `@AppStorage` o `Preferences.Set` | mobile-react-native-expo |
+| `MOBILE-PUBLIC-ENV-SECRET` | Mover secretos y llaves de API/LLM al backend/BFF; nunca exponer credenciales en `EXPO_PUBLIC_*`, `String.fromEnvironment`/`--dart-define` ni `buildConfigField` | mobile-flutter-dart |
+| `MOBILE-CLEARTEXT-TRAFFIC` | Exigir HTTPS/TLS y mantener `android:usesCleartextTraffic="false"`, `<base-config cleartextTrafficPermitted="false">` en `network_security_config.xml` y ATS activo en `Info.plist` | mobile-android-kotlin |
+| `MOBILE-ANDROID-BACKUP-ENABLED` | Establecer `android:allowBackup="false"` en `AndroidManifest.xml` para evitar extracción de datos locales | mobile-android-kotlin |
+| `MOBILE-ANDROID-DEBUGGABLE` | Omitir o mantener `android:debuggable="false"` en `AndroidManifest.xml` de compilación/release | mobile-android-kotlin |
+| `MOBILE-TLS-CERT-BYPASS` | Mantener validación TLS estricta; prohibido `badCertificateCallback => true`, `TrustAllCerts`, `ALLOW_ALL_HOSTNAME_VERIFIER`, `DisabledTrustEvaluator`, `allowsInvalidSSLCertificates` y `ServerCertificateCustomValidationCallback => true` | mobile-ios-swift |
+| `MOBILE-WEBVIEW-JS-INJECTION` | Deshabilitar `allowUniversalAccessFromFileURLs`/`allowFileAccessFromFileURLs` en WebViews y usar navegador del sistema (PKCE) para autenticación | mobile-flutter-dart |
 
 ---
 

@@ -41,8 +41,9 @@ STATUS_CONTEXT = "centinela/security"
 _SEVERITY_RANK = {"LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
 _SOURCE_EXT = (
     ".py", ".js", ".jsx", ".ts", ".tsx", ".java", ".go", ".rb", ".php", ".cs",
-    ".c", ".cpp", ".sh", ".sql", ".kt", ".scala", ".rs",
+    ".c", ".cpp", ".sh", ".sql", ".kt", ".kts", ".scala", ".rs", ".dart", ".swift", ".gradle", ".plist",
 )
+_MOBILE_XML_MANIFESTS = ("AndroidManifest.xml", "network_security_config.xml", "Info.plist")
 _SECRET_SCAN_EXT = _SOURCE_EXT + (
     ".env", ".yml", ".yaml", ".json", ".xml", ".properties", ".txt", ".cfg", ".ini", ".conf",
 )
@@ -52,6 +53,10 @@ _SCA_MANIFESTS = {
     "pom.xml": "audit_pom_xml",
     "go.mod": "audit_go_mod",
     "composer.json": "audit_composer_json",
+    "pubspec.lock": "audit_pubspec_lock",
+    "build.gradle": "audit_gradle_dependencies",
+    "build.gradle.kts": "audit_gradle_dependencies",
+    "Podfile.lock": "audit_podfile_lock",
 }
 _SEMGREP_TIMEOUT_S = 120
 
@@ -247,7 +252,7 @@ def scan_changed_files(repo_dir: str, changed_paths: List[str]) -> List[Dict[str
             continue
 
         base = os.path.basename(rel)
-        if rel.endswith(_SOURCE_EXT):
+        if rel.endswith(_SOURCE_EXT) or base in _MOBILE_XML_MANIFESTS:
             source_rels.append(rel)
             for f in _sast.scan_sast_code(rel, content):
                 f["rel_path"] = rel
