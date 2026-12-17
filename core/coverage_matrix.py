@@ -415,6 +415,17 @@ RULE_MAP: List[Tuple[re.Pattern, Dict[str, List[str]]]] = [(re.compile(p), m) fo
     (r"^MOBILE-ANDROID-DEBUGGABLE$", _m(top10=["A05"], asvs=["V14"], iso=["8.9", "8.28"])),
     (r"^MOBILE-TLS-CERT-BYPASS$", _m(top10=["A02", "A07"], asvs=["V9"], iso=["8.20", "8.24"])),
     (r"^MOBILE-WEBVIEW-JS-INJECTION$", _m(top10=["A03", "A05"], asvs=["V5", "V14"], iso=["8.28"])),
+    # MobSF static mobile binary analysis (--profile mobile-mast)
+    (r"^MOBSF-(MANIFEST|CODE|CERT|NETWORK|BINARY|IOS-ATS)$", _m(top10=["A02", "A05"], asvs=["V8", "V9", "V14"], iso=["8.24", "8.28"])),
+    # DBRE / SRE: zero-downtime DDL, Compose/K8s reliability, passive pg_monitor & DR restore drills
+    (r"^(SQL-INDEX-NOT-CONCURRENT|SQL-DDL-WITHOUT-LOCK-TIMEOUT|SQL-CONSTRAINT-WITHOUT-NOT-VALID|SQL-FK-WITHOUT-INDEX|SQL-DESTRUCTIVE-DDL)$",
+     _m(iso=["8.28", "8.32"])),
+    (r"^(K8S-NO-READINESS-PROBE|K8S-NO-LIVENESS-PROBE|K8S-NO-RESOURCE-LIMITS|IAC-COMPOSE-NO-HEALTHCHECK|IAC-COMPOSE-NO-MEMORY-LIMIT)$",
+     _m(top10=["A05"], asvs=["V14"], iso=["8.14", "8.9"])),
+    (r"^PG-REL-(ARCHIVING-DISABLED|ARCHIVER-FAILING)$", _m(iso=["8.13", "5.30"])),
+    (r"^PG-REL-(XID-WRAPAROUND|INACTIVE-REPL-SLOT|AUTOVACUUM-OFF|HIGH-DEAD-TUPLES|NO-STATEMENT-TIMEOUT|NO-IDLE-TX-TIMEOUT|HIGH-CONN-USAGE)$",
+     _m(iso=["8.14", "8.6", "8.16"])),
+    (r"^DR-DRILL-OBJECTIVE-BREACHED$", _m(iso=["8.13", "5.30"])),
     # --- calidad / proceso (CMMI) y código mantenible
     # NOTE: no `cmmi=` here on purpose. These code-hygiene rules are proxies, not the evidence the the organization manual asks for in
     # CAR (causal analysis) or PQA (human validation of AI output); CMMI coverage comes only from real evidence collectors

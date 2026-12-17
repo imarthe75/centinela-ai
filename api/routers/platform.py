@@ -676,6 +676,12 @@ def _compute_system_health():
 
         secrets_status = _with_data(check_tool("trufflehog"), "secrets")
         engines_summary = _es.health_summary(list(_eng.values())) if _eng else "No Data (no se pudo leer la BD)"
+        try:
+            from auditors.auditor_mobsf import check_mobsf_health
+            mobsf_st = check_mobsf_health(timeout=1.5).get("status", "Module Off (optional --profile mobile-mast)")
+        except Exception:
+            logging.getLogger("centinela.platform").error("MobSF health probe failed", exc_info=True)
+            mobsf_st = "Module Off (optional --profile mobile-mast)"
 
         res = {
             "status": "Healthy" if db_st == "Online" else "Degraded",
@@ -706,6 +712,7 @@ def _compute_system_health():
                 {"name": "SOAR Autoresponse (Policy)", "status": check_soar_autoresponse(), "latency": "4ms"},
                 {"name": "GitLab Auto-Fix (MR Patcher)", "status": check_module("remediation.gitlab_autofix"), "latency": "2ms"},
                 {"name": "Host Containment (Emergency Response)", "status": cont_st, "latency": cont_lat},
+                {"name": "Mobile Binary Scanner (MobSF)", "status": mobsf_st, "latency": "15ms"},
             ],
             "scan_modules": {
                 "nuclei": check_tool("nuclei"),

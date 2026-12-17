@@ -187,6 +187,15 @@ trampas de teclado exigen revisión humana. No los des por cumplidos solo porque
 | `DB-AUTH-TRUST` (CRÍTICA), `DB-AUTH-MD5`, `DB-AUTH-CLEARTEXT-PASSWORD` | `scram-sha-256` en `pg_hba.conf` para toda conexión | postgres-audit |
 | `DB-NO-TLS-ENCRYPTION`, `DB-TLS-BELOW-BASELINE` | TLS obligatorio (`ssl_min_protocol_version = 'TLSv1.3'`) | postgres-audit |
 | `DB-DEFAULT-PORT-EXPOSED`, `DB-BANNER-LEAK` | Puerto solo para la red privada o VPN (firewall); sin versión en el saludo | postgres-audit |
+| `SQL-INDEX-NOT-CONCURRENT` | Crear índices sobre tablas existentes con `CREATE [UNIQUE] INDEX CONCURRENTLY` para no bloquear escrituras | postgres-dbre-operations |
+| `SQL-DDL-WITHOUT-LOCK-TIMEOUT` | Fijar `SET [LOCAL] lock_timeout = '3s'` antes de `ALTER TABLE` sobre tablas existentes | postgres-dbre-operations |
+| `SQL-CONSTRAINT-WITHOUT-NOT-VALID` | Añadir `CHECK`/`FOREIGN KEY` sobre tablas existentes con `NOT VALID` y validar aparte con `VALIDATE CONSTRAINT` | postgres-dbre-operations |
+| `SQL-FK-WITHOUT-INDEX` (inf.) | Indexar columnas con llave foránea para acelerar joins y borrados/updates del padre | postgres-dbre-operations |
+| `SQL-DESTRUCTIVE-DDL` | Aplicar patrón expand-contract antes de cambiar tipo o eliminar columnas en tablas vivas | postgres-dbre-operations |
+| `PG-REL-XID-WRAPAROUND`, `PG-REL-INACTIVE-REPL-SLOT` | Vigilar `age(datfrozenxid)`, ejecutar `VACUUM FREEZE` y retirar slots de replicación huérfanos que retienen WAL | postgres-dbre-operations |
+| `PG-REL-AUTOVACUUM-OFF`, `PG-REL-HIGH-DEAD-TUPLES` | Mantener `autovacuum = on` con factores ajustados en tablas calientes y cerrar transacciones largas | postgres-dbre-operations |
+| `PG-REL-NO-STATEMENT-TIMEOUT`, `PG-REL-NO-IDLE-TX-TIMEOUT`, `PG-REL-HIGH-CONN-USAGE` | Acotar `statement_timeout`, `idle_in_transaction_session_timeout` y enrutar mediante PgPool-II/PgBouncer | postgres-dbre-operations |
+| `PG-REL-ARCHIVING-DISABLED`, `PG-REL-ARCHIVER-FAILING`, `DR-DRILL-OBJECTIVE-BREACHED` | Habilitar `archive_mode = on` para PITR, corregir `pg_stat_archiver` y validar RTO/RPO en simulacros reales | postgres-dbre-operations |
 
 Documenta cada objeto nuevo con `COMMENT ON` en la misma migración (skill `documentacion-codigo-y-api`).
 
@@ -226,6 +235,7 @@ Documenta cada objeto nuevo con `COMMENT ON` en la misma migración (skill `docu
 | `DOCKER-CURL-PIPE-SHELL`, `CICD-CURL-PIPE-SHELL` | Descargar, verificar el hash y ejecutar; nunca `curl … \| sh` | backend-proyecto-gradle |
 | `TRIVY-*` | Configuración de Dockerfile/Kubernetes/Terraform según la regla de Trivy citada | backend-proyecto-gradle |
 | `K8S-PRIVILEGED-CONTAINER`, `K8S-RUN-AS-ROOT`, `K8S-PRIVILEGE-ESCALATION`, `K8S-WRITABLE-ROOT-FS`, `K8S-HOSTPATH-MOUNT`, `K8S-AUTOMOUNT-TOKEN`, `CSPM-K8S-PRIVILEGED-CONTAINER`, `CSPM-K8S-PRIVILEGED-POD` | `privileged:false`, `runAsNonRoot:true`, `allowPrivilegeEscalation:false`, `readOnlyRootFilesystem:true`, sin `hostPath`, `automountServiceAccountToken:false` | backend-proyecto-gradle |
+| `K8S-NO-READINESS-PROBE`, `K8S-NO-LIVENESS-PROBE`, `K8S-NO-RESOURCE-LIMITS`, `IAC-COMPOSE-NO-HEALTHCHECK` (inf.), `IAC-COMPOSE-NO-MEMORY-LIMIT` (inf.) | Declarar `readinessProbe`, `livenessProbe` y `resources.limits` en K8s, y `healthcheck` + límite de memoria en Compose | postgres-dbre-operations |
 | `TF-PUBLIC-S3-BUCKET`, `TF-OPEN-SECURITY-GROUP`, `TF-ADMIN-PORT-WORLD-OPEN`, `CSPM-AWS-S3-PUBLIC`, `CSPM-AWS-S3-PUBLIC-READ` | Buckets privados; orígenes de red concretos; SSH/RDP/BD nunca a `0.0.0.0/0` | backend-proyecto-gradle |
 | `CSPM-AWS-IAM-WILDCARD`, `CSPM-IAM-OVERPRIVILEGED-WILDCARD` | Políticas con acciones y recursos concretos | backend-proyecto-gradle |
 | `CICD-NO-PIPELINE` | Pipeline con compilación, pruebas y análisis | backend-pruebas-unitarias |
@@ -339,6 +349,7 @@ sobre lo ya publicado: no se previenen desde el código; se atienden retirando l
 | `MOBILE-ANDROID-DEBUGGABLE` | Omitir o mantener `android:debuggable="false"` en `AndroidManifest.xml` de compilación/release | mobile-android-kotlin |
 | `MOBILE-TLS-CERT-BYPASS` | Mantener validación TLS estricta; prohibido `badCertificateCallback => true`, `TrustAllCerts`, `ALLOW_ALL_HOSTNAME_VERIFIER`, `DisabledTrustEvaluator`, `allowsInvalidSSLCertificates` y `ServerCertificateCustomValidationCallback => true` | mobile-ios-swift |
 | `MOBILE-WEBVIEW-JS-INJECTION` | Deshabilitar `allowUniversalAccessFromFileURLs`/`allowFileAccessFromFileURLs` en WebViews y usar navegador del sistema (PKCE) para autenticación | mobile-flutter-dart |
+| `MOBSF-MANIFEST`, `MOBSF-CODE`, `MOBSF-CERT`, `MOBSF-NETWORK`, `MOBSF-BINARY`, `MOBSF-IOS-ATS` | Corregir componentes `exported`, certificados/permisos, ATS y protecciones binarias detectados por MobSF sobre `.apk`/`.aab`/`.ipa` | mobile-android-kotlin |
 
 ---
 

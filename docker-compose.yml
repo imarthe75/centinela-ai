@@ -96,6 +96,8 @@ services:
     - SONAR_HOST_URL=${SONAR_HOST_URL:-http://centinela-sonarqube:9000}
     - SONAR_TOKEN=${SONAR_TOKEN}
     - HOST_PROJECT_ROOT=${HOST_PROJECT_ROOT:-/opt/centinela-ai}
+    - MOBSF_URL=${MOBSF_URL:-http://centinela-mobsf:8000}
+    - MOBSF_API_KEY=${MOBSF_API_KEY:-}
     - NEO4J_URI=bolt://centinela-neo4j:7687
     - NEO4J_USER=neo4j
     - NEO4J_PASSWORD=password
@@ -158,6 +160,8 @@ services:
     - SONAR_HOST_URL=${SONAR_HOST_URL:-http://centinela-sonarqube:9000}
     - SONAR_TOKEN=${SONAR_TOKEN}
     - HOST_PROJECT_ROOT=${HOST_PROJECT_ROOT:-/opt/centinela-ai}
+    - MOBSF_URL=${MOBSF_URL:-http://centinela-mobsf:8000}
+    - MOBSF_API_KEY=${MOBSF_API_KEY:-}
     - NEO4J_URI=bolt://centinela-neo4j:7687
     - NEO4J_USER=neo4j
     - NEO4J_PASSWORD=password
@@ -241,6 +245,25 @@ services:
       context: .
       dockerfile: Dockerfile.a11y
     entrypoint: ["true"]
+  # MobSF static analyzer for compiled .apk/.aab/.ipa mobile binaries (~1.5-2 GB RAM, on-demand profile):
+  #   docker compose --profile mobile-mast up -d centinela-mobsf
+  centinela-mobsf:
+    profiles: ["mobile-mast"]
+    image: opensecurity/mobile-security-framework-mobsf:latest
+    container_name: centinela-mobsf
+    restart: unless-stopped
+    networks:
+    - aura-network
+    environment:
+    - MOBSF_API_KEY=${MOBSF_API_KEY:-}
+    volumes:
+    - mobsf-data:/home/mobsf/.MobSF
+    ports:
+    - 127.0.0.1:8309:8000
+    deploy:
+      resources:
+        limits:
+          memory: 2G
   centinela-frontend-dev:
     profiles: ["dev"]
     build:
@@ -527,6 +550,7 @@ volumes:
   wazuh-manager-integrations:
   wazuh-manager-active-response:
   wazuh-manager-api-config:
+  mobsf-data:
 
 networks:
   aura-network:

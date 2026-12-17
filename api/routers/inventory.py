@@ -337,6 +337,65 @@ def upload_source_zip(
             "Los hallazgos aparecerán en el activo conforme terminen los motores.", **info}
 
 
+@router.post("/api/inventory/mobile-binary", summary="Analiza binario móvil (.apk/.aab/.ipa) con MobSF estático")
+def upload_mobile_binary(
+    asset_name: str = Form(...),
+    criticality: str = Form("MEDIUM"),
+    file: UploadFile = File(...),
+):
+    """Recibe un binario móvil (`.apk`, `.aab` o `.ipa`), lo resguarda en almacenamiento interno no público y
+    ejecuta análisis estático vía MobSF (`--profile mobile-mast`). Devuelve 503 si MobSF no está activo."""
+    import tempfile
+    from auditors import auditor_mobsf
+
+    if criticality not in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFORMATIONAL"):
+        raise HTTPException(status_code=400, detail="Criticidad inválida.")
+    filename = file.filename or ""
+    if not filename.lower().endswith(auditor_mobsf.ALLOWED_EXTENSIONS):
+        raise HTTPException(status_code=400, detail="El archivo debe ser .apk, .aab o .ipa.")
+
+    suffix = next((e for e in auditor_mobsf.ALLOWED_EXTENSIONS if filename.lower().endswith(e)), ".bin")
+    tmp = tempfile.NamedTemporaryFile(prefix="mob_", suffix=suffix, delete=False)
+    try:
+        size = 0
+        while True:
+            chunk = file.file.read(1024 * 1024)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > auditor_mobsf.MAX_BINARY_BYTES:
+                raise HTTPException(status_code=413, detail="El binario móvil excede 250 MB.")
+            tmp.write(chunk)
+        tmp.close()
+        info = auditor_mobsf.ingest_and_scan_binary(tmp.name, filename, asset_name, criticality)
+    except auditor_mobsf.MobSFRejected as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except auditor_mobsf.MobSFUnavailable as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception as e:
+        import traceback; traceback.print_exc()
+        raise internal_error(e)
+    finally:
+        try:
+            tmp.close()
+            os.unlink(tmp.name)
+        except OSError:
+            pass
+
+    agent_ledger.record_action(
+        agent_ledger.ACTION_MOBILE_BINARY_UPLOADED,
+        f"Binario móvil analizado con MobSF para {info['asset_name']} ({info['findings_count']} hallazgos)",
+        actor="user",
+        entity_type="asset",
+        entity_id=info["asset_id"],
+        asset_id=info["asset_id"],
+        detail={"filename": info["filename"], "sha256": info["sha256"], "findings_count": info["findings_count"]},
+    )
+    return {"status": "completed", "message": "Análisis estático MobSF completado.", **info}
+
+
 
 @router.delete("/api/inventory")
 def delete_inventory_asset(asset_name: str, confirm: str = ""):

@@ -56,6 +56,9 @@ REGISTRY: Dict[str, tuple] = {
     "spiderfoot": ("SpiderFoot (OSINT)", "on_demand", None, ""),
     "claude-code-manual-review": ("Revisión manual asistida", "on_demand", None, "hallazgos cargados a mano tras una revisión"),
     "checkov": ("Checkov (IaC)", "on_demand", None, "solo en la ruta antigua de repositorios locales"),
+    "pg-reliability": ("Confiabilidad PostgreSQL (pg_monitor solo lectura)", "on_demand", None, "opt-in con credenciales pg_monitor en Vault"),
+    "dr-drill": ("Simulacros de restauración y DR (RTO/RPO)", "on_demand", None, "registro de simulacros verificados"),
+    "mobsf-static": ("Análisis estático de binarios móviles (MobSF)", "on_demand", None, "perfil opcional --profile mobile-mast"),
 }
 
 

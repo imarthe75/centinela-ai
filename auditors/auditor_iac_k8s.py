@@ -5,11 +5,19 @@ Evaluates infrastructure manifests against security hardening standards.
 import os
 import re
 from typing import List, Dict, Any
+
+import yaml
+
 from core import db_manager
 from core.deduplication_engine import log_finding_deduplicated
 
+_K8S_WORKLOAD_KINDS = {"Deployment", "StatefulSet"}
+_COMPOSE_SKIP_PROFILES = {"test", "tools", "dev", "screenshots", "mobile-mast"}
+
 def audit_kubernetes_yaml(file_path: str, content: str) -> List[Dict[str, Any]]:
     """Audits Kubernetes deployment/pod YAML files for security misconfigurations."""
+    if not re.search(r"(?m)^\s*(?:apiVersion|kind)\s*:", content or ""):
+        return []
     findings = []
     lines = content.splitlines()
 
@@ -33,7 +41,88 @@ def audit_kubernetes_yaml(file_path: str, content: str) -> List[Dict[str, Any]]:
                     "description": f"{desc} Line {idx}: {line.strip()}"
                 })
 
+    # Reliability checks for Deployment / StatefulSet workloads
+    try:
+        docs = [d for d in yaml.safe_load_all(content) if isinstance(d, dict)]
+    except yaml.YAMLError:
+        docs = []
+    kind_line = next((i for i, l in enumerate(lines, 1) if re.match(r"^\s*kind:\s*(Deployment|StatefulSet)\b", l)), 1)
+    for doc in docs:
+        if doc.get("kind") not in _K8S_WORKLOAD_KINDS:
+            continue
+        containers = ((doc.get("spec") or {}).get("template", {}).get("spec", {}) or {}).get("containers") or []
+        if not isinstance(containers, list) or not containers:
+            continue
+        if not any(isinstance(c, dict) and c.get("readinessProbe") for c in containers):
+            findings.append({
+                "cve_id": "K8S-NO-READINESS-PROBE",
+                "severity": "MEDIUM",
+                "file": file_path,
+                "line": kind_line,
+                "description": f"{doc.get('kind')} sin `readinessProbe`: el tráfico puede llegar a contenedores aún no listos durante despliegues o reinicios.",
+            })
+        if not any(isinstance(c, dict) and c.get("livenessProbe") for c in containers):
+            findings.append({
+                "cve_id": "K8S-NO-LIVENESS-PROBE",
+                "severity": "LOW",
+                "file": file_path,
+                "line": kind_line,
+                "description": f"{doc.get('kind')} sin `livenessProbe`: Kubernetes no detectará procesos bloqueados para reiniciarlos.",
+            })
+        if not any(isinstance(c, dict) and isinstance(c.get("resources"), dict) and c["resources"].get("limits") for c in containers):
+            findings.append({
+                "cve_id": "K8S-NO-RESOURCE-LIMITS",
+                "severity": "MEDIUM",
+                "file": file_path,
+                "line": kind_line,
+                "description": f"{doc.get('kind')} sin `resources.limits`: riesgo de consumo no acotado de CPU/memoria y evicción de nodos vecinos.",
+            })
+
     return findings
+
+
+def audit_compose_reliability(file_path: str, content: str) -> List[Dict[str, Any]]:
+    """Audits docker-compose YAML files for operational reliability (healthcheck & memory limits)."""
+    try:
+        doc = yaml.safe_load(content)
+    except yaml.YAMLError:
+        return []
+    if not isinstance(doc, dict) or not isinstance(doc.get("services"), dict):
+        return []
+    missing_health: List[str] = []
+    missing_mem: List[str] = []
+    for svc_name, svc in doc["services"].items():
+        if not isinstance(svc, dict) or not (svc.get("image") or svc.get("build")):
+            continue
+        profiles = {str(p).lower() for p in (svc.get("profiles") or [])}
+        if profiles & _COMPOSE_SKIP_PROFILES:
+            continue
+        entry = svc.get("entrypoint")
+        if entry == ["true"] or entry == "true" or svc.get("restart") == "no":
+            continue
+        if not svc.get("healthcheck"):
+            missing_health.append(str(svc_name))
+        limits = ((svc.get("deploy") or {}).get("resources") or {}).get("limits") or {}
+        if not (svc.get("mem_limit") or (isinstance(limits, dict) and limits.get("memory"))):
+            missing_mem.append(str(svc_name))
+    out: List[Dict[str, Any]] = []
+    if missing_health:
+        out.append({
+            "cve_id": "IAC-COMPOSE-NO-HEALTHCHECK",
+            "severity": "LOW",
+            "file": file_path,
+            "line": 1,
+            "description": f"Servicio(s) Compose sin `healthcheck` ({', '.join(missing_health[:10])}): `depends_on` y reinicios no detectan degradación real.",
+        })
+    if missing_mem:
+        out.append({
+            "cve_id": "IAC-COMPOSE-NO-MEMORY-LIMIT",
+            "severity": "LOW",
+            "file": file_path,
+            "line": 1,
+            "description": f"Servicio(s) Compose sin límite de memoria (`mem_limit` o `deploy.resources.limits.memory`: {', '.join(missing_mem[:10])}).",
+        })
+    return out
 
 def audit_terraform_tf(file_path: str, content: str) -> List[Dict[str, Any]]:
     """Audits Terraform .tf files for cloud security risks."""
@@ -57,7 +146,88 @@ def audit_terraform_tf(file_path: str, content: str) -> List[Dict[str, Any]]:
                     "description": f"{desc} Line {idx}: {line.strip()}"
                 })
 
+    # Reliability checks for Deployment / StatefulSet workloads
+    try:
+        docs = [d for d in yaml.safe_load_all(content) if isinstance(d, dict)]
+    except yaml.YAMLError:
+        docs = []
+    kind_line = next((i for i, l in enumerate(lines, 1) if re.match(r"^\s*kind:\s*(Deployment|StatefulSet)\b", l)), 1)
+    for doc in docs:
+        if doc.get("kind") not in _K8S_WORKLOAD_KINDS:
+            continue
+        containers = ((doc.get("spec") or {}).get("template", {}).get("spec", {}) or {}).get("containers") or []
+        if not isinstance(containers, list) or not containers:
+            continue
+        if not any(isinstance(c, dict) and c.get("readinessProbe") for c in containers):
+            findings.append({
+                "cve_id": "K8S-NO-READINESS-PROBE",
+                "severity": "MEDIUM",
+                "file": file_path,
+                "line": kind_line,
+                "description": f"{doc.get('kind')} sin `readinessProbe`: el tráfico puede llegar a contenedores aún no listos durante despliegues o reinicios.",
+            })
+        if not any(isinstance(c, dict) and c.get("livenessProbe") for c in containers):
+            findings.append({
+                "cve_id": "K8S-NO-LIVENESS-PROBE",
+                "severity": "LOW",
+                "file": file_path,
+                "line": kind_line,
+                "description": f"{doc.get('kind')} sin `livenessProbe`: Kubernetes no detectará procesos bloqueados para reiniciarlos.",
+            })
+        if not any(isinstance(c, dict) and isinstance(c.get("resources"), dict) and c["resources"].get("limits") for c in containers):
+            findings.append({
+                "cve_id": "K8S-NO-RESOURCE-LIMITS",
+                "severity": "MEDIUM",
+                "file": file_path,
+                "line": kind_line,
+                "description": f"{doc.get('kind')} sin `resources.limits`: riesgo de consumo no acotado de CPU/memoria y evicción de nodos vecinos.",
+            })
+
     return findings
+
+
+def audit_compose_reliability(file_path: str, content: str) -> List[Dict[str, Any]]:
+    """Audits docker-compose YAML files for operational reliability (healthcheck & memory limits)."""
+    try:
+        doc = yaml.safe_load(content)
+    except yaml.YAMLError:
+        return []
+    if not isinstance(doc, dict) or not isinstance(doc.get("services"), dict):
+        return []
+    missing_health: List[str] = []
+    missing_mem: List[str] = []
+    for svc_name, svc in doc["services"].items():
+        if not isinstance(svc, dict) or not (svc.get("image") or svc.get("build")):
+            continue
+        profiles = {str(p).lower() for p in (svc.get("profiles") or [])}
+        if profiles & _COMPOSE_SKIP_PROFILES:
+            continue
+        entry = svc.get("entrypoint")
+        if entry == ["true"] or entry == "true" or svc.get("restart") == "no":
+            continue
+        if not svc.get("healthcheck"):
+            missing_health.append(str(svc_name))
+        limits = ((svc.get("deploy") or {}).get("resources") or {}).get("limits") or {}
+        if not (svc.get("mem_limit") or (isinstance(limits, dict) and limits.get("memory"))):
+            missing_mem.append(str(svc_name))
+    out: List[Dict[str, Any]] = []
+    if missing_health:
+        out.append({
+            "cve_id": "IAC-COMPOSE-NO-HEALTHCHECK",
+            "severity": "LOW",
+            "file": file_path,
+            "line": 1,
+            "description": f"Servicio(s) Compose sin `healthcheck` ({', '.join(missing_health[:10])}): `depends_on` y reinicios no detectan degradación real.",
+        })
+    if missing_mem:
+        out.append({
+            "cve_id": "IAC-COMPOSE-NO-MEMORY-LIMIT",
+            "severity": "LOW",
+            "file": file_path,
+            "line": 1,
+            "description": f"Servicio(s) Compose sin límite de memoria (`mem_limit` o `deploy.resources.limits.memory`: {', '.join(missing_mem[:10])}).",
+        })
+    return out
 
 def run_iac_scan(target_dir: str = "/app", asset_id: str = None) -> List[Dict[str, Any]]:
     """Scans target directory for Kubernetes YAML and Terraform files, persisting findings to the DB."""
@@ -73,6 +243,8 @@ def run_iac_scan(target_dir: str = "/app", asset_id: str = None) -> List[Dict[st
 
                 if file.endswith((".yaml", ".yml")) and ("apiVersion:" in content or "kind:" in content):
                     findings.extend(audit_kubernetes_yaml(full_path, content))
+                elif re.match(r"^(?:docker-)?compose.*\.ya?ml$", file):
+                    findings.extend(audit_compose_reliability(full_path, content))
                 elif file.endswith(".tf"):
                     findings.extend(audit_terraform_tf(full_path, content))
             except Exception:

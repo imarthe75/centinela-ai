@@ -37,6 +37,7 @@ CACHE_SECONDS = 60
 SCOPE_AWARE_PREFIXES = (
     "/api/inventory", "/api/remediation", "/api/findings/groups", "/api/reports/", "/api/gitlab/changes", "/api/gitlab/projects/", "/api/gitlab/branch-diff", "/api/stats",
     "/api/preflight", "/api/checklist-evidence/", "/api/functional-tests/", "/api/quality-gates/check", "/api/vulnerability/",
+    "/api/compliance/dr-drills", "/api/db/reliability/",
 )
 NO_PROJECT_DATA = ("/api/health", "/api/manual", "/api/glosario", "/api/auth/status", "/api/config", "/api/llm/models", "/api/coverage",
                    "/api/engines/status", "/api/users/me", "/api/access-scopes/me", "/api/api-tokens")
@@ -146,7 +147,7 @@ def vuln_filter(alias: str = "v", scope: Any = "current") -> Tuple[str, list]:
 # Inside the scope-aware prefixes, these are still fleet-wide aggregates or administrative actions: closed to restricted callers.
 RESTRICTED_DENY = {
     ("GET", "/api/reports/executive"), ("GET", "/api/reports/cmmi"),
-    ("POST", "/api/inventory"), ("POST", "/api/inventory/source-zip"), ("POST", "/api/inventory/test-connection"),
+    ("POST", "/api/inventory"), ("POST", "/api/inventory/source-zip"), ("POST", "/api/inventory/mobile-binary"), ("POST", "/api/inventory/test-connection"),
     ("GET", "/api/stats/extended"), ("GET", "/api/stats/dashboard-charts"), ("GET", "/api/stats/daily-detections"),
     ("GET", "/api/stats/tops"), ("GET", "/api/stats/soar-roi"),
 }

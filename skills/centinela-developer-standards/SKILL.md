@@ -469,6 +469,12 @@ Cubre React Native + Expo, Dart + Flutter, Android Kotlin, iOS Swift, Capacitor 
 | `MOBILE-ANDROID-DEBUGGABLE` | Mantén `android:debuggable="false"` (u omítelo) en el `AndroidManifest.xml` del proyecto. |
 | `MOBILE-TLS-CERT-BYPASS` | Prohibido anular verificación TLS (`badCertificateCallback => true`, `TrustAllCerts`, `ALLOW_ALL_HOSTNAME_VERIFIER`, `DisabledTrustEvaluator`, `allowsInvalidSSLCertificates`, `ServerCertificateCustomValidationCallback => true`). |
 | `MOBILE-WEBVIEW-JS-INJECTION` | Desactiva `allowUniversalAccessFromFileURLs`/`allowFileAccessFromFileURLs` en WebViews y realiza OIDC PKCE en navegador seguro del sistema. |
+| `MOBSF-MANIFEST`, `MOBSF-CODE`, `MOBSF-CERT`, `MOBSF-NETWORK`, `MOBSF-BINARY`, `MOBSF-IOS-ATS` | Análisis estático opcional (`--profile mobile-mast`) de `.apk`/`.aab`/`.ipa` vía MobSF (`POST /api/inventory/mobile-binary`): manifiesta mezcla final, código, certificados, red, endurecimiento binario y ATS iOS. |
+
+### 11.9. Confiabilidad DBRE PostgreSQL, Zero-Downtime DDL y DR (RTO/RPO)
+- **Zero-Downtime DDL:** en tablas existentes usa `CREATE [UNIQUE] INDEX CONCURRENTLY`, `SET [LOCAL] lock_timeout`, `ADD CONSTRAINT ... NOT VALID` + `VALIDATE CONSTRAINT`, indexa llaves foráneas y aplica *expand-contract* en `ALTER COLUMN TYPE` / `DROP COLUMN` (`SQL-INDEX-NOT-CONCURRENT`, `SQL-DDL-WITHOUT-LOCK-TIMEOUT`, `SQL-CONSTRAINT-WITHOUT-NOT-VALID`, `SQL-FK-WITHOUT-INDEX`, `SQL-DESTRUCTIVE-DDL`).
+- **IaC Resiliencia:** `Deployment`/`StatefulSet` K8s con `readinessProbe`, `livenessProbe` y `resources.limits` (`K8S-NO-READINESS-PROBE`, `K8S-NO-LIVENESS-PROBE`, `K8S-NO-RESOURCE-LIMITS`); servicios Compose con `healthcheck` y límite de memoria (`IAC-COMPOSE-NO-HEALTHCHECK`, `IAC-COMPOSE-NO-MEMORY-LIMIT`).
+- **Postura `pg_monitor` y simulacros DR:** diagnóstico pasivo en solo lectura (`POST /api/db/reliability/{asset_name}` con credenciales en Vault: `PG-REL-XID-WRAPAROUND`, `PG-REL-INACTIVE-REPL-SLOT`, `PG-REL-AUTOVACUUM-OFF`, `PG-REL-HIGH-DEAD-TUPLES`, `PG-REL-NO-STATEMENT-TIMEOUT`, `PG-REL-NO-IDLE-TX-TIMEOUT`, `PG-REL-ARCHIVING-DISABLED`, `PG-REL-ARCHIVER-FAILING`, `PG-REL-HIGH-CONN-USAGE`) y registro auditable de simulacros RTO/RPO (`POST/GET /api/compliance/dr-drills`, `DR-DRILL-OBJECTIVE-BREACHED`). Consulta `skills/postgres-dbre-operations` y las plantillas en `templates/dr/`, `templates/incident/` y `templates/observability/`.
 
 ---
 

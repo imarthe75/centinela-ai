@@ -187,6 +187,8 @@ _INFORMATIONAL_CVE_EXACT = {
     "NUMERIC-CODE-STORED-AS-NUMBER",
     # compiled build output committed to git (ADR-0022): repository hygiene, not exploitable by itself
     "REPO-BUILD-OUTPUT-COMMITTED",
+    # DBRE/IaC structural conformance rules (not individually exploitable by themselves)
+    "SQL-FK-WITHOUT-INDEX", "IAC-COMPOSE-NO-HEALTHCHECK", "IAC-COMPOSE-NO-MEMORY-LIMIT",
 }
 _INFORMATIONAL_SCAN_ENGINES = {"cmmi-audit"}
 

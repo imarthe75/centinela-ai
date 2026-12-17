@@ -664,3 +664,249 @@ def get_provider_models(provider: str, api_key: Optional[str] = None):
         return {"provider": provider, "status": "success", "models": models}
     except Exception as e:
         return {"provider": provider, "status": "error", "message": str(e), "models": []}
+
+
+# ----------------------------------------------------------------------------- DBRE: DR Drills (RTO/RPO) & pg_monitor Reliability
+class DrDrillCreate(BaseModel):
+    asset_name: str
+    drill_type: str
+    rto_target_minutes: int
+    rto_measured_minutes: int
+    rpo_target_minutes: int
+    rpo_measured_minutes: int
+    backup_source: Optional[str] = None
+    evidence_ref: Optional[str] = None
+    notes: Optional[str] = None
+    executed_by: Optional[str] = None
+
+
+def _lookup_pg_monitor_credentials(asset_name: str) -> Dict[str, Any]:
+    from api.common import get_vault_client
+    from core import org_config
+    client = get_vault_client()
+    if not client:
+        return {}
+    for namespace_group in ("db", "postgres", "ansible"):
+        path = org_config.vault_path(namespace_group, asset_name)
+        for reader in (
+            lambda p=path: client.secrets.kv.v2.read_secret_version(path=p, mount_point="secret")["data"]["data"],
+            lambda p=path: client.secrets.kv.v1.read_secret(path=p, mount_point="secret")["data"],
+        ):
+            try:
+                data = reader() or {}
+            except (hvac.exceptions.VaultError, KeyError, TypeError, requests.RequestException) as exc:
+                logging.getLogger("centinela.compliance").warning("Vault lookup pg_monitor falló en %s: %s", path, exc)
+                continue
+            user = data.get("pg_monitor_user") or data.get("db_user") or data.get("user")
+            pw = data.get("pg_monitor_password") or data.get("db_password") or data.get("password")
+            if user and pw:
+                return {
+                    "host": data.get("host"),
+                    "port": int(data.get("port") or 5432),
+                    "database": data.get("database") or data.get("db_name") or "postgres",
+                    "user": user,
+                    "password": pw,
+                }
+    return {}
+
+
+@router.post("/api/compliance/dr-drills", summary="Registra evidencia de simulacro DR (RTO/RPO)")
+def record_dr_drill(body: DrDrillCreate):
+    """Registra un simulacro de restauración, PITR o failover frente a objetivos RTO y RPO acordados.
+    Si el tiempo o pérdida medidos exceden el objetivo, registra `DR-DRILL-OBJECTIVE-BREACHED` en `vulnerability_log`."""
+    from core import access_scope
+    if not access_scope.allows(body.asset_name):
+        raise HTTPException(status_code=403, detail="Sin permiso sobre este activo.")
+    if body.drill_type not in ("restore_test", "pitr_drill", "failover_drill"):
+        raise HTTPException(status_code=400, detail="drill_type debe ser restore_test, pitr_drill o failover_drill.")
+    if body.rto_target_minutes <= 0 or body.rto_measured_minutes < 0 or body.rpo_target_minutes < 0 or body.rpo_measured_minutes < 0:
+        raise HTTPException(status_code=400, detail="Valores de RTO/RPO inválidos.")
+
+    passed = (body.rto_measured_minutes <= body.rto_target_minutes) and (body.rpo_measured_minutes <= body.rpo_target_minutes)
+    try:
+        with db_manager.get_db_cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute("SELECT id::text AS id FROM public.infra_inventory WHERE asset_name = %s", (body.asset_name,))
+            inv_row = cur.fetchone()
+            asset_id = str(inv_row["id"]) if inv_row else None
+            cur.execute(
+                """
+                INSERT INTO public.dr_drill_evidence (
+                    asset_id, asset_name, drill_type,
+                    rto_target_minutes, rto_measured_minutes,
+                    rpo_target_minutes, rpo_measured_minutes,
+                    passed, backup_source, evidence_ref, notes, executed_by
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id, executed_at
+                """,
+                (
+                    asset_id,
+                    body.asset_name,
+                    body.drill_type,
+                    body.rto_target_minutes,
+                    body.rto_measured_minutes,
+                    body.rpo_target_minutes,
+                    body.rpo_measured_minutes,
+                    passed,
+                    body.backup_source,
+                    body.evidence_ref,
+                    body.notes,
+                    body.executed_by,
+                ),
+            )
+            inserted = cur.fetchone()
+            if asset_id is not None:
+                if not passed:
+                    deduplication_engine.log_finding_deduplicated(
+                        cur,
+                        asset_id,
+                        "DR-DRILL-OBJECTIVE-BREACHED",
+                        "HIGH",
+                        (
+                            f"Simulacro `{body.drill_type}` excedió objetivos DR: RTO medido {body.rto_measured_minutes}m "
+                            f"(objetivo {body.rto_target_minutes}m), RPO medido {body.rpo_measured_minutes}m "
+                            f"(objetivo {body.rpo_target_minutes}m)."
+                        ),
+                        "dr-drill",
+                        url_path=f"dr-drill:{body.drill_type}",
+                        open_status="OPEN",
+                        preserve_status=True,
+                    )
+                else:
+                    deduplication_engine.reconcile_resolved_findings(
+                        cur, asset_id, "dr-drill", set()
+                    )
+            agent_ledger.record_action(
+                agent_ledger.ACTION_DR_DRILL_RECORDED,
+                f"Simulacro DR `{body.drill_type}` en {body.asset_name}: {'OK' if passed else 'INCUMPLIDO'}",
+                outcome="success" if passed else "failed",
+                actor="user",
+                entity_type="asset",
+                entity_id=asset_id,
+                asset_id=asset_id,
+                detail={"drill_id": str(inserted["id"]), "passed": passed},
+                cur=cur,
+            )
+        return {
+            "id": str(inserted["id"]),
+            "asset_name": body.asset_name,
+            "asset_id": asset_id,
+            "drill_type": body.drill_type,
+            "passed": passed,
+            "executed_at": inserted["executed_at"].isoformat(),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logging.getLogger("centinela.compliance").error("Error registrando DR drill: %s", e, exc_info=True)
+        raise internal_error(e, "record_dr_drill")
+
+
+@router.get("/api/compliance/dr-drills", summary="Lista simulacros de recuperación DR y cumplimiento RTO/RPO")
+def list_dr_drills(asset_name: Optional[str] = None, limit: int = 50):
+    """Lista evidencias registradas de simulacros de restauración/PITR/failover dentro del alcance del usuario."""
+    from core import access_scope
+    safe_limit = max(1, min(int(limit), 200))
+    clause, scope_params = access_scope.sql_filter("asset_name")
+    where = ["TRUE" + clause]
+    params: List[Any] = list(scope_params)
+    if asset_name:
+        if not access_scope.allows(asset_name):
+            raise HTTPException(status_code=403, detail="Sin permiso sobre este activo.")
+        where.append("asset_name = %s")
+        params.append(asset_name)
+    params.append(safe_limit)
+    try:
+        with db_manager.get_db_cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(
+                f"""
+                SELECT id::text AS id, asset_id::text AS asset_id, asset_name, drill_type,
+                       rto_target_minutes, rto_measured_minutes,
+                       rpo_target_minutes, rpo_measured_minutes,
+                       passed, backup_source, evidence_ref, notes, executed_by, executed_at
+                FROM public.dr_drill_evidence
+                WHERE {' AND '.join(where)}
+                ORDER BY executed_at DESC
+                LIMIT %s
+                """,
+                tuple(params),
+            )
+            rows = []
+            for r in cur.fetchall():
+                item = dict(r)
+                if item.get("executed_at"):
+                    item["executed_at"] = item["executed_at"].isoformat()
+                rows.append(item)
+        return {
+            "total": len(rows),
+            "passed": sum(1 for r in rows if r["passed"]),
+            "drills": rows,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logging.getLogger("centinela.compliance").error("Error listando DR drills: %s", e, exc_info=True)
+        raise internal_error(e, "list_dr_drills")
+
+
+@router.post("/api/db/reliability/{asset_name}", summary="Audita confiabilidad pasiva PostgreSQL (pg_monitor)")
+def run_pg_reliability_check(asset_name: str):
+    """Ejecuta diagnóstico pasivo de solo lectura (XID wraparound, slots WAL, autovacuum, bloat, timeouts, archiver)
+    usando credenciales `pg_monitor` alojadas en Vault para el activo indicado."""
+    from auditors.auditor_db_hardening import parse_endpoint
+    from auditors.auditor_pg_reliability import audit_postgres_reliability
+    from core import access_scope
+
+    if not access_scope.allows(asset_name):
+        raise HTTPException(status_code=403, detail="Sin permiso sobre este activo.")
+
+    with db_manager.get_db_cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute(
+            "SELECT id::text AS id, endpoint FROM public.infra_inventory WHERE asset_name = %s",
+            (asset_name,),
+        )
+        asset = cur.fetchone()
+    if not asset:
+        raise HTTPException(status_code=404, detail="Activo no encontrado.")
+
+    creds = _lookup_pg_monitor_credentials(asset_name)
+    if not creds.get("user") or not creds.get("password"):
+        raise HTTPException(
+            status_code=400,
+            detail="Faltan credenciales de solo lectura `pg_monitor` en Vault (`db/` o `postgres/`) para este activo.",
+        )
+
+    host_parsed, port_parsed, _ = parse_endpoint(asset["endpoint"])
+    dsn = {
+        "host": creds.get("host") or host_parsed,
+        "port": creds.get("port") or port_parsed or 5432,
+        "database": creds.get("database") or "postgres",
+        "user": creds["user"],
+        "password": creds["password"],
+    }
+    if not dsn["host"]:
+        raise HTTPException(status_code=400, detail="El activo no tiene host PostgreSQL válido en endpoint ni en Vault.")
+
+    try:
+        res = audit_postgres_reliability(asset["id"], dsn, persist=True)
+    except psycopg2.Error as exc:
+        raise HTTPException(status_code=503, detail=f"No se pudo conectar en solo lectura al PostgreSQL objetivo: {exc}")
+    except Exception as exc:
+        logging.getLogger("centinela.compliance").error("Error en pg-reliability para %s: %s", asset_name, exc, exc_info=True)
+        raise internal_error(exc, "pg_reliability")
+
+    agent_ledger.record_action(
+        agent_ledger.ACTION_PG_RELIABILITY_CHECK,
+        f"Auditoría pasiva pg-reliability en {asset_name}: {len(res['findings'])} hallazgo(s)",
+        actor="user",
+        entity_type="asset",
+        entity_id=asset["id"],
+        asset_id=asset["id"],
+        detail={"findings": len(res["findings"])},
+    )
+    return {
+        "asset_name": asset_name,
+        "asset_id": asset["id"],
+        "findings_count": len(res["findings"]),
+        "findings": res["findings"],
+    }

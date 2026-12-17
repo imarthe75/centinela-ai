@@ -183,6 +183,66 @@ def _declared_columns(content: str) -> set:
     return out
 
 
+_ZDT_CREATE_INDEX = re.compile(
+    r"\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+(?!CONCURRENTLY\b)(?:IF\s+NOT\s+EXISTS\s+)?"
+    r"(?:\"[\w]+\"|[\w]+)?\s*ON\s+(?!ONLY\b)(?P<table>(?:\"[\w]+\"\.|[\w]+\.)?(?:\"[\w]+\"|[\w]+))",
+    re.IGNORECASE,
+)
+_ZDT_ALTER_LOCK = re.compile(
+    r"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?P<table>(?:\"[\w]+\"\.|[\w]+\.)?(?:\"[\w]+\"|[\w]+))\s+"
+    r"(?P<action>ADD\s+COLUMN|ADD\s+CONSTRAINT|ALTER\s+COLUMN|DROP\s+COLUMN|RENAME\b|VALIDATE\s+CONSTRAINT)\b(?P<tail>[^;]*)",
+    re.IGNORECASE | re.DOTALL,
+)
+_ZDT_ADD_CHECK_FK = re.compile(r"\bADD\s+(?:CONSTRAINT\s+(?:\"[\w]+\"|[\w]+)\s+)?(?:CHECK|FOREIGN\s+KEY)\b", re.IGNORECASE)
+_ZDT_DESTRUCTIVE = re.compile(r"\b(?:ALTER\s+COLUMN\b[^;]*\bTYPE\b|DROP\s+COLUMN\b)", re.IGNORECASE)
+
+
+def _sql_zero_downtime(clean: str, content: str, lines: List[str], created_tables: set, fk_cols: List[tuple], out: List[Dict[str, Any]]) -> None:
+    """Zero-downtime DDL checks on pre-existing tables plus FK indexing check."""
+    clean_ddl = re.sub(r"EXECUTE\s+format\s*\([^;]*\)", " ", clean, flags=re.IGNORECASE | re.DOTALL)
+    has_lock_timeout = bool(re.search(r"\bSET\s+(?:LOCAL\s+)?lock_timeout\s*=", clean_ddl, re.IGNORECASE))
+    has_safe_ddl_note = bool(re.search(r"--\s*(?:expand-contract|safe-ddl)\b", content, re.IGNORECASE))
+
+    for m in _ZDT_CREATE_INDEX.finditer(clean_ddl):
+        tbl_raw = m.group("table").replace('"', "")
+        if re.match(r"(?i)^auditoria(?:_control)?\.", tbl_raw) or _short(tbl_raw) in created_tables:
+            continue
+        _add(out, "SQL-INDEX-NOT-CONCURRENT", "MEDIUM", clean_ddl.count("\n", 0, m.start()) + 1, lines,
+             f"`CREATE INDEX` sin `CONCURRENTLY` sobre la tabla existente `{tbl_raw}` bloquea escrituras durante la construcción del índice; usa `CREATE [UNIQUE] INDEX CONCURRENTLY`.")
+
+    lt_emitted = False
+    for m in _ZDT_ALTER_LOCK.finditer(clean_ddl):
+        tbl_raw = m.group("table").replace('"', "")
+        if re.match(r"(?i)^auditoria(?:_control)?\.", tbl_raw) or _short(tbl_raw) in created_tables:
+            continue
+        ln = clean_ddl.count("\n", 0, m.start()) + 1
+        if not has_lock_timeout and not lt_emitted:
+            _add(out, "SQL-DDL-WITHOUT-LOCK-TIMEOUT", "MEDIUM", ln, lines,
+                 f"`ALTER TABLE` sobre `{tbl_raw}` sin `SET [LOCAL] lock_timeout`: un lock en espera detrás de una consulta larga puede detener todo el tráfico.")
+            lt_emitted = True
+        tail = m.group("action") + " " + m.group("tail")
+        if _ZDT_ADD_CHECK_FK.search(tail) and not re.search(r"\bNOT\s+VALID\b", tail, re.IGNORECASE):
+            _add(out, "SQL-CONSTRAINT-WITHOUT-NOT-VALID", "MEDIUM", ln, lines,
+                 f"`ADD CONSTRAINT CHECK/FOREIGN KEY` sobre `{tbl_raw}` sin `NOT VALID`: toma `ACCESS EXCLUSIVE` validando toda la tabla; usa `NOT VALID` y luego `VALIDATE CONSTRAINT`.")
+        if _ZDT_DESTRUCTIVE.search(tail) and not has_safe_ddl_note:
+            _add(out, "SQL-DESTRUCTIVE-DDL", "MEDIUM", ln, lines,
+                 f"DDL potencialmente disruptivo (`ALTER COLUMN ... TYPE` / `DROP COLUMN`) sobre `{tbl_raw}` sin patrón expand-contract (`-- expand-contract` si ya se completó la transición).")
+
+    if fk_cols:
+        indexed = set()
+        for im in re.finditer(
+            r"\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?\S+\s+ON\s+(?:ONLY\s+)?"
+            r"(?P<table>(?:\"[\w]+\"\.|[\w]+\.)?(?:\"[\w]+\"|[\w]+))(?:\s+USING\s+\w+)?\s*\(\s*\"?(?P<col>\w+)\"?",
+            clean_ddl, re.IGNORECASE,
+        ):
+            indexed.add((_short(im.group("table")), im.group("col").lower()))
+        missing_fk = [(ln, f"{tbl}.{col}") for ln, tbl, col in fk_cols if (_short(tbl), col.lower()) not in indexed]
+        if missing_fk:
+            names = ", ".join(f"`{x}`" for _, x in missing_fk[:10])
+            _add(out, "SQL-FK-WITHOUT-INDEX", "LOW", missing_fk[0][0], lines,
+                 f"{len(missing_fk)} columna(s) de llave foránea sin índice en este archivo ({names}): dificulta deletes/updates en el padre y joins.")
+
+
 def _sql(file_path, content, out):
     """Migration rules on .sql files. One finding per table for the missing primary key (existing rule); the conformance rules of the
     organisation database standard (UUID keys, timestamptz, jsonb, numeric money, audit columns) are aggregated per file so a schema dump
@@ -195,6 +255,8 @@ def _sql(file_path, content, out):
     agg = {"SQL-PK-NOT-UUID": [], "SQL-TIMESTAMP-WITHOUT-TIMEZONE": [], "SQL-JSON-NOT-JSONB": [], "SQL-FLOAT-FOR-MONEY": [],
            "SQL-TABLE-WITHOUT-AUDIT-COLUMNS": [], "SQL-SOFT-DELETE-NO-CHECK": [], "PII-COLUMN-UNCLASSIFIED": []}
     declared = _declared_columns(content)
+    created_tables = {_short(m.group("name")) for m in _SQL_TABLE.finditer(clean)}
+    fk_cols: List[tuple] = []
     unclassified: List[tuple] = []                                       # (line, "tabla.columna (categoría)")
     for m in _SQL_TABLE.finditer(clean):
         if m.group("mod").strip() or not m.group("rest").startswith("("):
@@ -216,6 +278,11 @@ def _sql(file_path, content, out):
                  f"La tabla `{name}` se crea sin llave primaria: sin ella no hay identidad de fila, ni réplica lógica, ni defensa contra duplicados.")
         if re.match(r"(?i)auditoria(_control)?\.", name):
             continue                                                     # the audit standard's own objects (bigint chain id by design)
+        for fk_m in re.finditer(r"\"?(\w+)\"?\s+[\w\(\), ]+?\bREFERENCES\b", body, re.IGNORECASE):
+            fk_cols.append((line, name, fk_m.group(1)))
+        for fk_m in re.finditer(r"\bFOREIGN\s+KEY\s*\(\s*\"?(\w+)\"?\s*\)", cols, re.IGNORECASE):
+            if not any(_short(t) == _short(name) and c.lower() == fk_m.group(1).lower() for _, t, c in fk_cols):
+                fk_cols.append((line, name, fk_m.group(1)))
         legacy = bool(_LEGACY_AUDIT.search(cols))
         if re.search(r"\b(big|small)?serial\b|GENERATED\s+(?:BY\s+DEFAULT|ALWAYS)\s+AS\s+IDENTITY|" + _COLDEF + r"\"?id\"?\s+(?:integer|int[248]?|bigint|smallint)\b",
                      cols, re.IGNORECASE):
@@ -265,6 +332,7 @@ def _sql(file_path, content, out):
             names = ", ".join(f"`{n}`" for _, n in items[:10]) + (f" y {len(items) - 10} más" if len(items) > 10 else "")
             unit = "columna(s)" if rule.startswith("PII-") else "tabla(s)"
             _add(out, rule, sev, items[0][0], lines, f"{len(items)} {unit} con {what}: {names}." if unit == "tabla(s)" else f"{len(items)} {unit}: {what}. Columnas: {names}.")
+    _sql_zero_downtime(clean, content, lines, created_tables, fk_cols, out)
 
 
 def _config(file_path, content, lines, out):
