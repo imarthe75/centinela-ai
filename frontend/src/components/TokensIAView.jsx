@@ -122,7 +122,10 @@ export default function TokensIAView() {
 
                   {t.configured && (
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-4 text-xs">
-                      <Metric label="Llamadas hoy (OK / fallo)" value={`${fmt(t.ok_today)} / ${fmt(t.fail_today)}`} />
+                      <Metric label="Llamadas hoy (OK / fallo)" value={`${fmt(t.ok_today)} / ${fmt(t.fail_today)}`}
+                        hint={(t.cache_hits_today > 0 || t.schema_invalid_today > 0)
+                          ? `Aparte: ${fmt(t.cache_hits_today)} servidas de caché (sin llamar al proveedor) · ${fmt(t.schema_invalid_today)} respuestas con JSON inválido`
+                          : null} />
                       <Metric label="Tokens hoy (entrada + salida)"
                         value={`${fmt(t.prompt_tokens_today)} + ${fmt(t.completion_tokens_today)}`}
                         hint={t.ok_calls_without_token_data_today > 0 ? `${t.ok_calls_without_token_data_today} llamadas no reportaron tokens` : null} />
@@ -167,7 +170,8 @@ export default function TokensIAView() {
             <div className="bg-[#0F172A] border border-white/5 rounded-2xl p-5">
               <p className="text-white font-bold">Costo por tarea (últimos {data.by_purpose.days} días)</p>
               <p className="text-slate-500 text-xs mt-0.5 mb-3">
-                Todos los intentos cuentan, también los fallidos: son tiempo de espera real de la cascada. «Por hallazgo» solo aplica a
+                Todos los intentos cuentan, también los fallidos: son tiempo de espera real de la cascada. Los veredictos servidos de caché
+                y los avisos de JSON inválido se cuentan aparte (no son llamadas nuevas al proveedor). «Por hallazgo» solo aplica a
                 las tareas que trabajan sobre un hallazgo.
               </p>
               <div className="overflow-x-auto">
@@ -178,6 +182,8 @@ export default function TokensIAView() {
                       <th className="py-2 pr-3" title="Latencia de las llamadas correctas: el promedio esconde las lentas">Latencia prom. / p95 (s)</th>
                       <th className="py-2 pr-3">Hallazgos</th><th className="py-2 pr-3">Tokens por hallazgo</th>
                       <th className="py-2 pr-3">Segundos por hallazgo</th><th className="py-2 pr-3">Intentos por hallazgo</th>
+                      <th className="py-2 pr-3" title="Veredictos servidos de caché: no llamaron al proveedor">De caché</th>
+                      <th className="py-2 pr-3" title="Respuestas correctas del proveedor que no cumplieron el esquema JSON">JSON inválido</th>
                     </tr>
                   </thead>
                   <tbody className="text-slate-300">
@@ -191,6 +197,8 @@ export default function TokensIAView() {
                         <td className="py-2 pr-3">{r.tokens_per_finding != null ? fmt(r.tokens_per_finding) : '—'}</td>
                         <td className="py-2 pr-3">{r.seconds_per_finding != null ? r.seconds_per_finding : '—'}</td>
                         <td className="py-2 pr-3">{r.attempts_per_finding != null ? r.attempts_per_finding : '—'}</td>
+                        <td className="py-2 pr-3">{fmt(r.cache_hits || 0)}</td>
+                        <td className="py-2 pr-3">{fmt(r.schema_invalid || 0)}</td>
                       </tr>
                     ))}
                   </tbody>

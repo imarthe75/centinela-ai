@@ -65,7 +65,8 @@ def cooldown_seconds(err_text) -> int:
     if any(x in t for x in ("timed out", "timeout", "exceeded hard", "503", "unavailable", "overloaded")):
         return 180
     if any(x in t for x in (
-        "401", "403", "404", "invalid api key", "invalid_api_key", "incorrect api key",
+        # 410 Gone: the provider withdrew the model (NVIDIA NIM, 2026-11-20): retrying every 2 minutes cannot help
+        "401", "403", "404", "error code: 410", "invalid api key", "invalid_api_key", "incorrect api key",
         "api key not valid", "api_key_invalid", "not found", "unauthorized", "payment",
     )):
         return 1800

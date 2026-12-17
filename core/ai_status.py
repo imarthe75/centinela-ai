@@ -29,7 +29,7 @@ _TIERS = [
     ("mistral", "Mistral", "AI_MODEL_MISTRAL", "mistral-small-latest", ["MISTRAL_API_KEY"]),
     ("cerebras", "Cerebras", "AI_MODEL_CEREBRAS", "gpt-oss-120b", ["CEREBRAS_API_KEY"]),
     ("sambanova", "SambaNova", "AI_MODEL_SAMBANOVA", "Meta-Llama-3.3-70B-Instruct", ["SAMBANOVA_API_KEY"]),
-    ("nvidia_nim", "NVIDIA NIM", "AI_MODEL_NVIDIA", "openai/gpt-oss-20b", ["NVIDIA_NIM_API_KEY"]),
+    ("nvidia_nim", "NVIDIA NIM", "AI_MODEL_NVIDIA", "nvidia/nemotron-3.5-super-vl-120b-a12b", ["NVIDIA_NIM_API_KEY"]),
     ("openrouter", "OpenRouter", "AI_MODEL_OPENROUTER", "nvidia/nemotron-3-super-120b-a12b:free", ["OPENROUTER_API_KEY"]),
 ]
 
@@ -42,6 +42,14 @@ _REFERENCE = {
     "cloudflare": "~10,000 neuronas/día compartidas entre modelos (≈70 llamadas con prompts reales, estimación)",
     "openrouter": "50 solicitudes/día en modelos :free (observado en vivo)",
 }
+
+
+# Rows of ai_provider_usage that are NOT a network attempt to the provider: a verdict served from the cache (cache_hit) and the
+# annotation that an already-recorded successful answer failed the JSON schema (error_kind='schema_invalid'). They are counted
+# apart; mixed in, a cache hit would count as a provider success (and could show an exhausted provider as available) and a
+# schema failure would count the same call twice.
+_REAL_ATTEMPT = "(NOT COALESCE(cache_hit, FALSE) AND COALESCE(error_kind, '') <> 'schema_invalid')"
+_TODAY = "ts >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'"
 
 
 def _tier_defs():
@@ -68,23 +76,25 @@ def get_status() -> dict:
     tiers = _tier_defs()
     with db_manager.get_db_cursor() as cur:
         cur.execute(
-            """
+            f"""
             SELECT tier,
-                   COUNT(*) FILTER (WHERE ok AND ts >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS ok_today,
-                   COUNT(*) FILTER (WHERE NOT ok AND ts >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS fail_today,
-                   COALESCE(SUM(prompt_tokens) FILTER (WHERE ts >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'), 0) AS prompt_today,
-                   COALESCE(SUM(completion_tokens) FILTER (WHERE ts >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'), 0) AS compl_today,
-                   COUNT(*) FILTER (WHERE ok AND ts >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AND prompt_tokens IS NULL) AS ok_no_tokens_today,
-                   COUNT(*) FILTER (WHERE ok AND ts >= NOW() - INTERVAL '1 hour') AS ok_hour,
-                   MAX(ts) FILTER (WHERE ok) AS last_ok
+                   COUNT(*) FILTER (WHERE ok AND {_TODAY} AND {_REAL_ATTEMPT}) AS ok_today,
+                   COUNT(*) FILTER (WHERE NOT ok AND {_TODAY} AND {_REAL_ATTEMPT}) AS fail_today,
+                   COALESCE(SUM(prompt_tokens) FILTER (WHERE {_TODAY} AND {_REAL_ATTEMPT}), 0) AS prompt_today,
+                   COALESCE(SUM(completion_tokens) FILTER (WHERE {_TODAY} AND {_REAL_ATTEMPT}), 0) AS compl_today,
+                   COUNT(*) FILTER (WHERE ok AND {_TODAY} AND {_REAL_ATTEMPT} AND prompt_tokens IS NULL) AS ok_no_tokens_today,
+                   COUNT(*) FILTER (WHERE ok AND ts >= NOW() - INTERVAL '1 hour' AND {_REAL_ATTEMPT}) AS ok_hour,
+                   MAX(ts) FILTER (WHERE ok AND {_REAL_ATTEMPT}) AS last_ok,
+                   COUNT(*) FILTER (WHERE {_TODAY} AND COALESCE(cache_hit, FALSE)) AS cache_hits_today,
+                   COUNT(*) FILTER (WHERE {_TODAY} AND error_kind = 'schema_invalid') AS schema_invalid_today
             FROM public.ai_provider_usage WHERE ts >= NOW() - INTERVAL '2 days' GROUP BY tier
             """
         )
         agg = {r[0]: r for r in cur.fetchall()}
         cur.execute(
-            """
+            f"""
             SELECT DISTINCT ON (tier) tier, ts, ok, error_kind, error_text, cooldown_until
-            FROM public.ai_provider_usage ORDER BY tier, ts DESC
+            FROM public.ai_provider_usage WHERE {_REAL_ATTEMPT} ORDER BY tier, ts DESC
             """
         )
         last = {r[0]: r for r in cur.fetchall()}
@@ -115,7 +125,7 @@ def get_status() -> dict:
                 detail = "Cuota agotada; la cascada lo salta hasta que se reinicie."
             elif cooldown is not None and cooldown > now:
                 state, resume = "en_pausa", cooldown
-                detail = {"auth": "Llave/modelo rechazado (401/403/404).", "timeout": "Lento o sin respuesta."}.get(kind, "Falló su último intento.")
+                detail = {"auth": "Llave/modelo rechazado o retirado (401/403/404/410).", "timeout": "Lento o sin respuesta."}.get(kind, "Falló su último intento.")
             else:
                 state = "disponible" if kind in ("quota", "quota_day", "quota_minute", "timeout", "error", "empty") else "revisar"
                 detail = "Su última falla ya venció; se reintentará en la siguiente llamada."
@@ -131,6 +141,8 @@ def get_status() -> dict:
             "ok_calls_without_token_data_today": int(a[5]) if a else 0,
             "ok_last_hour": int(a[6]) if a else 0,
             "last_ok": a[7].isoformat() if a and a[7] else None,
+            "cache_hits_today": int(a[8]) if a else 0,
+            "schema_invalid_today": int(a[9]) if a else 0,
             "last_error": ({"at": l[1].isoformat(), "kind": l[3], "text": l[4]} if l and not l[2] else None),
             "last_quota_error_at": lq[1].isoformat() if lq else None,
             "reference_limit": _reference_for(t["label"]),
@@ -141,7 +153,8 @@ def get_status() -> dict:
 
 PURPOSE_LABELS = {"correlation": "Análisis de hallazgos", "verification": "Segunda opinión (bajas de severidad)",
                   "mr_review": "Revisión de MR", "incident_summary": "Resumen de incidentes", "remediation_report": "Reporte de remediación",
-                  "agent_review": "Revisión de agentes", "investigation": "Investigación de alertas", None: "Sin clasificar"}
+                  "agent_review": "Revisión de agentes", "investigation": "Investigación de alertas",
+                  "evaluation": "Evaluación de precisión (fuera de línea)", None: "Sin clasificar"}
 
 
 def usage_by_purpose(days: int = 7) -> dict:
@@ -149,22 +162,25 @@ def usage_by_purpose(days: int = 7) -> dict:
     cuesta en promedio cada hallazgo (todos los intentos de la cascada cuentan, también los fallidos: son tiempo de espera real)."""
     with db_manager.get_db_cursor() as cur:
         cur.execute(
-            """
+            f"""
             SELECT purpose,
-                   COUNT(*) FILTER (WHERE ok) AS ok_calls,
-                   COUNT(*) FILTER (WHERE NOT ok) AS failed_calls,
-                   COALESCE(SUM(prompt_tokens), 0) + COALESCE(SUM(completion_tokens), 0) AS tokens,
-                   COALESCE(SUM(latency_ms), 0) AS total_ms,
-                   COALESCE(AVG(latency_ms) FILTER (WHERE ok), 0) AS avg_ok_ms,
-                   COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms) FILTER (WHERE ok), 0) AS p95_ok_ms,
-                   COUNT(DISTINCT vuln_id) AS findings
+                   COUNT(*) FILTER (WHERE ok AND {_REAL_ATTEMPT}) AS ok_calls,
+                   COUNT(*) FILTER (WHERE NOT ok AND {_REAL_ATTEMPT}) AS failed_calls,
+                   COALESCE(SUM(prompt_tokens) FILTER (WHERE {_REAL_ATTEMPT}), 0)
+                     + COALESCE(SUM(completion_tokens) FILTER (WHERE {_REAL_ATTEMPT}), 0) AS tokens,
+                   COALESCE(SUM(latency_ms) FILTER (WHERE {_REAL_ATTEMPT}), 0) AS total_ms,
+                   COALESCE(AVG(latency_ms) FILTER (WHERE ok AND {_REAL_ATTEMPT}), 0) AS avg_ok_ms,
+                   COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms) FILTER (WHERE ok AND {_REAL_ATTEMPT}), 0) AS p95_ok_ms,
+                   COUNT(DISTINCT vuln_id) AS findings,
+                   COUNT(*) FILTER (WHERE COALESCE(cache_hit, FALSE)) AS cache_hits,
+                   COUNT(*) FILTER (WHERE error_kind = 'schema_invalid') AS schema_invalid
             FROM public.ai_provider_usage
             WHERE ts >= NOW() - make_interval(days => %s)
             GROUP BY purpose ORDER BY COUNT(*) DESC
             """, (days,))
         rows = cur.fetchall()
     out = []
-    for purpose, ok_calls, failed, tokens, total_ms, avg_ok_ms, p95_ok_ms, findings in rows:
+    for purpose, ok_calls, failed, tokens, total_ms, avg_ok_ms, p95_ok_ms, findings, cache_hits, schema_invalid in rows:
         findings = int(findings or 0)
         out.append({
             "purpose": purpose, "label": PURPOSE_LABELS.get(purpose, purpose),
@@ -175,6 +191,7 @@ def usage_by_purpose(days: int = 7) -> dict:
             "tokens_per_finding": round(int(tokens) / findings) if findings else None,
             "seconds_per_finding": round(int(total_ms) / 1000 / findings, 1) if findings else None,
             "attempts_per_finding": round((int(ok_calls) + int(failed)) / findings, 2) if findings else None,
+            "cache_hits": int(cache_hits), "schema_invalid": int(schema_invalid),
         })
     return {"days": days, "rows": out}
 

@@ -457,6 +457,14 @@ Configura el servidor/proxy así y las pruebas no encuentran nada:
 | `OWASP-LLM10-UNBOUNDED-CONSUMPTION` | Toda llamada o cliente LLM debe declarar `max_tokens`/`max_output_tokens` y `timeout`. |
 | `LLM-DAST-PROMPT-INJECTION` / `LLM-DAST-SYSTEM-PROMPT-LEAK` / `LLM-DAST-OUTPUT-XSS` | Sonda dinámica opt-in contra endpoints de chat/asistentes con IA: aislar instrucciones del sistema, no revelar el system prompt y codificar salidas HTML. |
 
+### 11.8. Aplicaciones Móviles (Android / iOS — OWASP MASVS v2.1)
+| Regla | Haz esto |
+|---|---|
+| `MOBILE-INSECURE-TOKEN-STORAGE` | Guarda tokens, contraseñas y PII en `expo-secure-store` (Keystore / Keychain), nunca en `AsyncStorage`, `SharedPreferences` o `UserDefaults`. |
+| `MOBILE-PUBLIC-ENV-SECRET` | Nunca expongas secretos ni llaves privadas en `EXPO_PUBLIC_*`; todo valor público queda legible en el binario `.apk`/`.ipa`. |
+| `MOBILE-CLEARTEXT-TRAFFIC` | Exige HTTPS; no dejes `android:usesCleartextTraffic="true"` ni `NSAllowsArbitraryLoads` en `Info.plist`. |
+| `MOBILE-ANDROID-BACKUP-ENABLED` | Fija `android:allowBackup="false"` en `AndroidManifest.xml` para evitar extracción de datos por respaldo ADB. |
+
 ---
 
 ## 12. 🔄 Cambios de plataforma que afectan a quien desarrolla (actualizado 14-oct-2026)

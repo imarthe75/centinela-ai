@@ -329,6 +329,16 @@ sobre lo ya publicado: no se previenen desde el código; se atienden retirando l
 
 ---
 
+## 11b. Aplicaciones Móviles (Android / iOS — OWASP MASVS v2.1)
+| Regla | Haz esto | Skill |
+|---|---|---|
+| `MOBILE-INSECURE-TOKEN-STORAGE` | Guardar tokens, llaves y PII en **Android Keystore / iOS Keychain** (`expo-secure-store`), nunca en `AsyncStorage`, `SharedPreferences` ni `UserDefaults` | mobile-react-native-expo |
+| `MOBILE-PUBLIC-ENV-SECRET` | Mover secretos y llaves de API/LLM al backend; todo `EXPO_PUBLIC_*` queda expuesto en el `.apk`/`.ipa` | mobile-react-native-expo |
+| `MOBILE-CLEARTEXT-TRAFFIC` | Exigir HTTPS/TLS y mantener `android:usesCleartextTraffic="false"` y ATS activo en `Info.plist` | mobile-react-native-expo |
+| `MOBILE-ANDROID-BACKUP-ENABLED` | Establecer `android:allowBackup="false"` en `AndroidManifest.xml` para evitar extracción de datos locales | mobile-react-native-expo |
+
+---
+
 ## 12. Motores externos integrados
 | Familia | Qué hacer |
 |---|---|

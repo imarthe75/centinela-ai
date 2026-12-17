@@ -101,7 +101,8 @@ google_model_name = get_secret("AI_MODEL_GOOGLE", "gemini-1.5-flash-latest")
 # into the source), so this tier could never answer. Verified live against NVIDIA's /models catalog and a
 # real prompt: openai/gpt-oss-20b answers valid JSON in ~12s; deepseek-v4.1-flash and
 # nemotron-3.5-lightning timed out at 70s, nemotron-nano-3 is not available to this account.
-nvidia_model_name = get_secret("AI_MODEL_NVIDIA", "openai/gpt-oss-20b")
+# openai/gpt-oss-20b answered 410 Gone from 2026-11-20 (withdrawn from NIM); nemotron-3.5-super answered JSON in ~2 s on 2026-12-10.
+nvidia_model_name = get_secret("AI_MODEL_NVIDIA", "nvidia/nemotron-3.5-super-vl-120b-a12b")
 openrouter_model_name = get_secret("AI_MODEL_OPENROUTER", "nvidia/nemotron-3-super-120b-a12b:free")
 
 groq_llm = None
@@ -249,7 +250,8 @@ from core.ai_cascade_runtime import (  # noqa: E402
 )
 
 
-CORRELATION_PROMPT_VERSION = "2026-12-10.v2"
+# v3 (2026-12-10): RAG precedents carry only human or fix signals (never AI-only verdicts); cache key hashes the full prompt.
+CORRELATION_PROMPT_VERSION = "2026-12-10.v3"
 
 
 def _record_ai_usage(label, ok, usage, started_at, error_text=None, error_kind=None, cooldown_secs=None, verdict=None, cache_hit=False):
@@ -276,45 +278,32 @@ def _tiers_avoiding(tiers, avoid_labels):
     return [t for t in tiers if t[0] not in avoid] + [t for t in tiers if t[0] in avoid]
 
 
-def call_ai_cascade(prompt_text, want_json=True, avoid_labels=None):
-    """
-    Tries each configured LLM tier in order and returns the text of the first one that actually
-    responds; None if every tier is unavailable/unconfigured or errors out (invalid key, rate limit,
-    timeout...), in which case the caller falls back to the deterministic heuristic engine.
+# Tiers whose API rejected response_format (filled at runtime; a restart re-probes them once).
+_NO_JSON_MODE = set()
+_JSON_MODE_UNSUPPORTED = ("response_format", "json_object", "extra inputs", "not supported", "unsupported parameter", "unrecognized request argument")
 
-    Order (cheap + fast + reliable first, slow/unpredictable last):
-      Groq qwen (2nd model) -> Groq gpt-oss -> Gemini -> Gemini 2nd model -> extra free providers
-      (Mistral, Cerebras, SambaNova, Cloudflare; only those with a key) -> NVIDIA NIM -> OpenRouter.
-    Groq/Gemini quotas are per model, so each pair is two independent daily buckets.
 
-    Every call runs through _call_with_hard_deadline() with a ceiling above that tier's own client
-    timeout -- the second safety net added after the real 2026-08-13 keep-alive-trickle hang.
-
-    `avoid_labels`: tiers to try LAST (not removed). The adversarial verifier (core/ai_verification.py) passes the
-    tier that wrote the first analysis, so the second opinion comes from a different model whenever one is available.
-    The tier that answered is left in _cascade_state["last_label"].
-    """
-    # Never send secret VALUES to an external provider (core/prompt_redaction.py; data-handling policy).
-    from core.prompt_redaction import redact_secrets
-    prompt_text, _n_redacted = redact_secrets(prompt_text)
-    if _n_redacted:
-        print(f"🔒 [Centinela-AI] {_n_redacted} secret value(s) redacted from the prompt before sending it to an external provider.")
-    if len(prompt_text) > MAX_PROMPT_CHARS:
-        # Keep the instructions at both ends, drop the middle (usually a runaway code snippet, e.g. a minified bundle).
-        head, tail = int(MAX_PROMPT_CHARS * 0.6), int(MAX_PROMPT_CHARS * 0.4)
-        print(f"✂️ [Centinela-AI] prompt of {len(prompt_text)} chars truncated to ~{MAX_PROMPT_CHARS} (provider context limits).")
-        prompt_text = prompt_text[:head] + "\n[... contenido intermedio omitido por tamaño ...]\n" + prompt_text[-tail:]
-
-    def _openai_like(llm):
+def _cascade_tiers(prompt_text, want_json=True):
+    """[(label, callable(usage) -> text, hard deadline seconds)] in cascade order, for the providers that are configured. Shared by
+    call_ai_cascade() and the offline evaluation (scripts/eval_ai_offline.py), which calls each tier on its own."""
+    def _openai_like(llm, label):
         def run(usage):
-            if want_json:
+            if want_json and label not in _NO_JSON_MODE:
                 try:
                     response = llm.invoke(prompt_text, response_format={"type": "json_object"})
                 except TypeError:
+                    _NO_JSON_MODE.add(label)
                     response = llm.invoke(prompt_text)
                 except Exception as exc:
                     msg = str(exc).lower()
-                    if any(k in msg for k in ("response_format", "json_object", "unsupported", "extra inputs", "400")):
+                    if any(k in msg for k in _JSON_MODE_UNSUPPORTED):
+                        # The provider/model rejects the parameter itself: remember it, so it does not cost two requests on every call.
+                        _NO_JSON_MODE.add(label)
+                        print(f"ℹ️ [Centinela-AI] {label} does not accept JSON mode; using plain text from now on ({str(exc)[:120]})")
+                        response = llm.invoke(prompt_text)
+                    elif "json_validate_failed" in msg or "failed to generate json" in msg:
+                        # JSON mode is supported but this answer did not validate (Groq; the SDK's message does not always carry the
+                        # error code): one plain retry, no memory.
                         response = llm.invoke(prompt_text)
                     else:
                         raise
@@ -338,19 +327,58 @@ def call_ai_cascade(prompt_text, want_json=True, avoid_labels=None):
 
     tiers = []  # (label, callable, hard deadline seconds)
     if groq_llm_2:
-        tiers.append((f"groq:{groq_model_name_2}", _openai_like(groq_llm_2), 70))
+        tiers.append((f"groq:{groq_model_name_2}", _openai_like(groq_llm_2, f"groq:{groq_model_name_2}"), 70))
     if groq_llm:
-        tiers.append(("groq", _openai_like(groq_llm), 70))
+        tiers.append(("groq", _openai_like(groq_llm, "groq"), 70))
     if gemini_client:
         tiers.append(("google_genai", _gemini(google_model_name), 40))
         if google_model_name_2 and google_model_name_2 != google_model_name:
             tiers.append((f"google_genai:{google_model_name_2}", _gemini(google_model_name_2), 40))
     for name, llm in extra_llms.items():
-        tiers.append((name, _openai_like(llm), 70))
+        tiers.append((name, _openai_like(llm, name), 70))
     if nvidia_llm:
-        tiers.append(("nvidia_nim", _openai_like(nvidia_llm), 100))
+        tiers.append(("nvidia_nim", _openai_like(nvidia_llm, "nvidia_nim"), 100))
     if openrouter_llm:
-        tiers.append(("openrouter", _openai_like(openrouter_llm), 100))
+        tiers.append(("openrouter", _openai_like(openrouter_llm, "openrouter"), 100))
+
+    return tiers
+
+
+def prepare_prompt_for_provider(prompt_text):
+    """What every prompt goes through before leaving the server: secret VALUES redacted (core/prompt_redaction.py; data-handling
+    policy) and the length capped to MAX_PROMPT_CHARS (instructions kept at both ends). Shared with the offline evaluation."""
+    from core.prompt_redaction import redact_secrets
+    prompt_text, _n_redacted = redact_secrets(prompt_text)
+    if _n_redacted:
+        print(f"🔒 [Centinela-AI] {_n_redacted} secret value(s) redacted from the prompt before sending it to an external provider.")
+    if len(prompt_text) > MAX_PROMPT_CHARS:
+        # Keep the instructions at both ends, drop the middle (usually a runaway code snippet, e.g. a minified bundle).
+        head, tail = int(MAX_PROMPT_CHARS * 0.6), int(MAX_PROMPT_CHARS * 0.4)
+        print(f"✂️ [Centinela-AI] prompt of {len(prompt_text)} chars truncated to ~{MAX_PROMPT_CHARS} (provider context limits).")
+        prompt_text = prompt_text[:head] + "\n[... contenido intermedio omitido por tamaño ...]\n" + prompt_text[-tail:]
+    return prompt_text
+
+
+def call_ai_cascade(prompt_text, want_json=True, avoid_labels=None):
+    """
+    Tries each configured LLM tier in order and returns the text of the first one that actually
+    responds; None if every tier is unavailable/unconfigured or errors out (invalid key, rate limit,
+    timeout...), in which case the caller falls back to the deterministic heuristic engine.
+
+    Order (cheap + fast + reliable first, slow/unpredictable last):
+      Groq qwen (2nd model) -> Groq gpt-oss -> Gemini -> Gemini 2nd model -> extra free providers
+      (Mistral, Cerebras, SambaNova, Cloudflare; only those with a key) -> NVIDIA NIM -> OpenRouter.
+    Groq/Gemini quotas are per model, so each pair is two independent daily buckets.
+
+    Every call runs through _call_with_hard_deadline() with a ceiling above that tier's own client
+    timeout -- the second safety net added after the real 2026-08-13 keep-alive-trickle hang.
+
+    `avoid_labels`: tiers to try LAST (not removed). The adversarial verifier (core/ai_verification.py) passes the
+    tier that wrote the first analysis, so the second opinion comes from a different model whenever one is available.
+    The tier that answered is left in _cascade_state["last_label"].
+    """
+    prompt_text = prepare_prompt_for_provider(prompt_text)
+    tiers = _cascade_tiers(prompt_text, want_json)
 
     # ADR-0012 D1: which data class may go to which provider. Excluded tiers are REMOVED (not counted as "unavailable"): a policy exclusion is
     # permanent, so it must never make a finding wait for a quota reset that cannot help; with no allowed tier the caller falls back to the
@@ -470,102 +498,15 @@ def _infra_exposure_context(vuln):
             f"        - Exposición real a Internet, firewall/WAF delante, segmentación: NO VERIFICADOS por Centinela")
 
 
-def correlate_vulnerability(vuln):
-    """
-    Use AI to correlate vulnerability data and suggest remediation.
-    """
-    print(f"🤖 [Centinela-AI] Senior Audit analysis for {vuln['cve_id']} on {vuln['asset_name']}...")
-
-    is_repo_finding = str(vuln.get('asset_type', '')).upper() == 'GITLAB-REPO'
-
-    # Item 5 (2026-08-27): blast-radius / enclosing-scope context. For a GitLab-Repo finding we
-    # used to hand the LLM only the one flagged line + the scanner's short description and then
-    # ask for a `git apply`-ready diff. gather_repo_context() reads the enclosing function from
-    # the clone the fleet scanner already left on disk and `git grep`s the flagged symbol, so
-    # the patch is written with real surrounding context and the call sites it might affect.
-    # Best-effort and read-only -- returns an empty prompt_block on any failure.
-    code_context_block = ""
-    _ctx = {}
-    if is_repo_finding:
-        try:
-            from core.code_context import gather_repo_context
-            _ctx = gather_repo_context(vuln.get('asset_name', ''), vuln.get('url_path', '') or '')
-            code_context_block = _ctx.get("prompt_block", "") or ""
-            if code_context_block:
-                print(f"   ↳ [Centinela-AI] Code context: {_ctx['rel_path']}:{_ctx['line']} "
-                      f"symbol={_ctx['symbol']!r} callers={_ctx['caller_count']}")
-        except Exception as _ctx_err:
-            print(f"⚠️ [Centinela-AI] gather_repo_context failed (continuing without it): {_ctx_err}")
-
-    # ADR-0012 D4: instructions aimed at the model hidden in the code/description under analysis (untrusted data).
-    from core import prompt_guard
-    injection_hits = prompt_guard.scan_for_injection(vuln.get('description'), code_context_block, vuln.get('url_path'))
-    # ADR-0021: facts the team wrote about this repository (config/repo_facts or .centinela/hechos.md in the clone).
-    repo_facts_text = ""
-    if is_repo_finding:
-        try:
-            from core import repo_facts as _repo_facts
-            _facts = _repo_facts.load_repo_facts(vuln.get('asset_name', ''), (_ctx or {}).get('repo_dir'))
-            repo_facts_text = _facts["text"]
-            if _facts["dropped_injection"]:
-                print(f"🛡️ [Centinela-AI] repo facts dropped (instructions aimed at the model): {_facts['dropped_injection']}")
-        except Exception:
-            import traceback
-            traceback.print_exc()
-    # These cve_id values are Centinela's own synthetic/system markers, not real
-    # scanner-detected vulnerabilities -- skip the LLM and RAG entirely for these.
-    cve_upper = str(vuln.get('cve_id', '')).upper()
-    is_informational = str(vuln.get('finding_category') or '').upper() == 'INFORMATIONAL'
-    is_synthetic_marker = (
-        is_informational or
-        cve_upper.startswith('CTI-IOC-MATCH') or cve_upper.startswith('BLOODHOUND-PATH')
-        or cve_upper in ('HOST-CONTAINMENT-REQUEST', 'SCAN-AUDIT', 'HEURISTIC-SECURITY-DEBT', 'CIS-BENCHMARK-AUDIT', 'SONARQUBE-QUALITY-GATE',
-                         'OS-PATCH-AUDIT', 'TLS-AUDIT', 'GITLAB-CONFIG-AUDIT')
-        # families with fully deterministic guidance (see _infra_hygiene_guidance / _gitlab_hygiene_guidance)
-        or cve_upper.startswith(('OS-PATCH-', 'OS-EOL', 'OS-REBOOT-', 'OS-AUTO-UPDATES-', 'OS-PACKAGE-INDEX-', 'TLS-',
-                                 'GITLAB-PROJECT-', 'CICD-'))
-    )
-
-    from core import ai_schemas, ai_verdict_cache, ai_verification, finding_rag
-    rag_items = []
-    rag_summary = ""
-    if not is_synthetic_marker:
-        try:
-            rag_items = finding_rag.retrieve_similar_resolved_findings(vuln, limit=3)
-            if rag_items:
-                rag_summary = "|".join(
-                    f"{it.get('id')}:{it.get('status')}:{it.get('risk_verdict')}:{it.get('real_severity')}"
-                    for it in rag_items
-                )
-        except Exception:
-            import traceback
-            traceback.print_exc()
-
-    # Hash computed BEFORE random prompt_nonce so deterministic verdict caching stays stable across runs.
-    canonical_prompt_hash = ai_verdict_cache.compute_prompt_hash(
-        CORRELATION_PROMPT_VERSION,
-        vuln.get('cve_id'),
-        vuln.get('asset_type'),
-        vuln.get('severity'),
-        vuln.get('description'),
-        code_context_block,
-        repo_facts_text,
-        rag_summary,
-    )
-    cache_key = ai_verdict_cache.build_cache_key(
-        finding_fingerprint=str(
-            vuln.get('fingerprint_hash')
-            or f"{vuln.get('asset_name')}|{vuln.get('cve_id')}|{vuln.get('url_path') or vuln.get('endpoint') or ''}"
-        ),
-        prompt_version=CORRELATION_PROMPT_VERSION,
-        prompt_hash=canonical_prompt_hash,
-        rule_id=str(vuln.get('cve_id') or ''),
-        severity=str(vuln.get('severity') or ''),
-        asset_type=str(vuln.get('asset_type') or ''),
-    )
-
+def build_correlation_prompt(vuln, *, is_repo_finding, code_context_block="", repo_facts_text="", rag_items=None, rag_summary="",
+                             prompt_nonce=None):
+    """The correlation prompt for one finding (CORRELATION_PROMPT_VERSION). Pure apart from _infra_exposure_context() (inventory read):
+    correlate_vulnerability() and the offline evaluation (scripts/eval_ai_offline.py) build EXACTLY the same text, so a score measured
+    offline is a score of what production sends. Untrusted material is wrapped in nonce-tagged blocks (ADR-0021)."""
+    from core import ai_verification, finding_rag, prompt_guard
+    rag_items = rag_items or []
     # ADR-0021: untrusted material goes inside nonce-tagged blocks the data cannot forge (complements the injection scan).
-    prompt_nonce = ai_verification.make_nonce(vuln.get('description'), code_context_block, repo_facts_text, rag_summary)
+    prompt_nonce = prompt_nonce or ai_verification.make_nonce(vuln.get('description'), code_context_block, repo_facts_text, rag_summary)
     description_block = ai_verification.wrap_untrusted("descripcion_del_escaner", vuln.get('description', 'Sin descripción'), prompt_nonce)
     untrusted_block = ai_verification.untrusted_rules(prompt_nonce)
     facts_block = ""
@@ -576,9 +517,6 @@ def correlate_vulnerability(vuln):
     if code_context_block:
         code_context_block = ai_verification.wrap_untrusted("codigo", code_context_block, prompt_nonce) + "\n" + prompt_guard.UNTRUSTED_NOTE
     rag_block = finding_rag.format_rag_context(rag_items, prompt_nonce)
-    if injection_hits:
-        print(f"🛡️ [Centinela-AI] possible prompt injection in {vuln['cve_id']} on {vuln['asset_name']}: {injection_hits} "
-              f"(this analysis will not be allowed to lower the severity)")
 
     if is_repo_finding:
         # A bash "remediation_script" makes no sense here -- there's no live host to SSH into
@@ -720,7 +658,111 @@ def correlate_vulnerability(vuln):
         - IDEMPOTENCIA: El script debe poder ejecutarse varias veces sin causar errores.
         - VERIFICACIÓN: El script DEBE incluir comandos para verificar que la corrección funcionó.
     """
-    
+    return prompt_text
+
+
+def gather_prompt_context(vuln, is_repo_finding):
+    """(code-context dict, code block, repo facts text) for one finding: the material correlate_vulnerability() puts in the prompt.
+    Shared with the offline evaluation (scripts/eval_ai_offline.py) so it scores the prompt production sends."""
+    # Item 5 (2026-08-27): blast-radius / enclosing-scope context. For a GitLab-Repo finding we
+    # used to hand the LLM only the one flagged line + the scanner's short description and then
+    # ask for a `git apply`-ready diff. gather_repo_context() reads the enclosing function from
+    # the clone the fleet scanner already left on disk and `git grep`s the flagged symbol, so
+    # the patch is written with real surrounding context and the call sites it might affect.
+    # Best-effort and read-only -- returns an empty prompt_block on any failure.
+    code_context_block = ""
+    _ctx = {}
+    if is_repo_finding:
+        try:
+            from core.code_context import gather_repo_context
+            _ctx = gather_repo_context(vuln.get('asset_name', ''), vuln.get('url_path', '') or '')
+            code_context_block = _ctx.get("prompt_block", "") or ""
+            if code_context_block:
+                print(f"   ↳ [Centinela-AI] Code context: {_ctx['rel_path']}:{_ctx['line']} "
+                      f"symbol={_ctx['symbol']!r} callers={_ctx['caller_count']}")
+        except Exception as _ctx_err:
+            print(f"⚠️ [Centinela-AI] gather_repo_context failed (continuing without it): {_ctx_err}")
+
+    # ADR-0021: facts the team wrote about this repository (config/repo_facts or .centinela/hechos.md in the clone).
+    repo_facts_text = ""
+    if is_repo_finding:
+        try:
+            from core import repo_facts as _repo_facts
+            _facts = _repo_facts.load_repo_facts(vuln.get('asset_name', ''), (_ctx or {}).get('repo_dir'))
+            repo_facts_text = _facts["text"]
+            if _facts["dropped_injection"]:
+                print(f"🛡️ [Centinela-AI] repo facts dropped (instructions aimed at the model): {_facts['dropped_injection']}")
+        except Exception:
+            import traceback
+            traceback.print_exc()
+    return _ctx, code_context_block, repo_facts_text
+
+
+def correlate_vulnerability(vuln):
+    """
+    Use AI to correlate vulnerability data and suggest remediation.
+    """
+    print(f"🤖 [Centinela-AI] Senior Audit analysis for {vuln['cve_id']} on {vuln['asset_name']}...")
+
+    is_repo_finding = str(vuln.get('asset_type', '')).upper() == 'GITLAB-REPO'
+
+    _ctx, code_context_block, repo_facts_text = gather_prompt_context(vuln, is_repo_finding)
+
+    # ADR-0012 D4: instructions aimed at the model hidden in the code/description under analysis (untrusted data).
+    from core import prompt_guard
+    injection_hits = prompt_guard.scan_for_injection(vuln.get('description'), code_context_block, vuln.get('url_path'))
+    # These cve_id values are Centinela's own synthetic/system markers, not real
+    # scanner-detected vulnerabilities -- skip the LLM and RAG entirely for these.
+    cve_upper = str(vuln.get('cve_id', '')).upper()
+    is_informational = str(vuln.get('finding_category') or '').upper() == 'INFORMATIONAL'
+    is_synthetic_marker = (
+        is_informational or
+        cve_upper.startswith('CTI-IOC-MATCH') or cve_upper.startswith('BLOODHOUND-PATH')
+        or cve_upper in ('HOST-CONTAINMENT-REQUEST', 'SCAN-AUDIT', 'HEURISTIC-SECURITY-DEBT', 'CIS-BENCHMARK-AUDIT', 'SONARQUBE-QUALITY-GATE',
+                         'OS-PATCH-AUDIT', 'TLS-AUDIT', 'GITLAB-CONFIG-AUDIT')
+        # families with fully deterministic guidance (see _infra_hygiene_guidance / _gitlab_hygiene_guidance)
+        or cve_upper.startswith(('OS-PATCH-', 'OS-EOL', 'OS-REBOOT-', 'OS-AUTO-UPDATES-', 'OS-PACKAGE-INDEX-', 'TLS-',
+                                 'GITLAB-PROJECT-', 'CICD-'))
+    )
+
+    from core import ai_schemas, ai_verdict_cache, ai_verification, finding_rag
+    rag_items = []
+    rag_summary = ""
+    if not is_synthetic_marker:
+        try:
+            rag_items = finding_rag.retrieve_similar_resolved_findings(vuln, limit=3)
+            if rag_items:
+                rag_summary = "|".join(
+                    f"{it.get('id')}:{it.get('status')}:{it.get('human_label')}"
+                    for it in rag_items
+                )
+        except Exception:
+            import traceback
+            traceback.print_exc()
+
+    if injection_hits:
+        print(f"🛡️ [Centinela-AI] possible prompt injection in {vuln['cve_id']} on {vuln['asset_name']}: {injection_hits} "
+              f"(this analysis will not be allowed to lower the severity)")
+    prompt_nonce = ai_verification.make_nonce(vuln.get('description'), code_context_block, repo_facts_text, rag_summary)
+    prompt_text = build_correlation_prompt(vuln, is_repo_finding=is_repo_finding, code_context_block=code_context_block,
+                                           repo_facts_text=repo_facts_text, rag_items=rag_items, rag_summary=rag_summary,
+                                           prompt_nonce=prompt_nonce)
+    # The cache key covers EVERYTHING the model sees (asset, path, exposure, code, facts, precedents): the hash is taken over the
+    # real prompt with only the random nonce normalised, so any input that changes the prompt misses the cache.
+    canonical_prompt_hash = ai_verdict_cache.compute_prompt_hash(
+        CORRELATION_PROMPT_VERSION, prompt_text.replace(prompt_nonce, "<NONCE>"))
+    cache_key = ai_verdict_cache.build_cache_key(
+        finding_fingerprint=str(
+            vuln.get('fingerprint_hash')
+            or f"{vuln.get('asset_name')}|{vuln.get('cve_id')}|{vuln.get('url_path') or vuln.get('endpoint') or ''}"
+        ),
+        prompt_version=CORRELATION_PROMPT_VERSION,
+        prompt_hash=canonical_prompt_hash,
+        rule_id=str(vuln.get('cve_id') or ''),
+        severity=str(vuln.get('severity') or ''),
+        asset_type=str(vuln.get('asset_type') or ''),
+    )
+
     content = ""
     used_heuristic_fallback = False
     use_verdict_cache = (
@@ -1295,6 +1337,8 @@ def main_loop():
 
     while True:
         _quota_blocked = 0
+        _batch_errors = 0
+        pending_vulns = []
         try:
             with db_manager.get_db_cursor(cursor_factory=RealDictCursor) as cur:
                 cur.execute("""
@@ -1336,6 +1380,7 @@ def main_loop():
 
                 _already_filled = set()
                 _quota_blocked = 0
+                _batch_errors = 0
                 for vuln in pending_vulns:
                     if str(vuln['id']) in _already_filled:
                         continue  # filled by propagate_pattern_analysis() from a sibling in this batch
@@ -1485,6 +1530,7 @@ def main_loop():
                             )
                     except Exception as e:
                         print(f"❌ Critical error processing vuln {vuln['id']}: {e}")
+                        _batch_errors += 1
                         # If it's a connection error or something transient, don't mark as error
                         if "conn" in str(e).lower() or "429" in str(e):
                             continue
@@ -1494,6 +1540,12 @@ def main_loop():
             print(f"❌ [Centinela-AI] Error in main loop: {e}")
             time.sleep(10)
 
+        # AI_ERROR rows are picked up again by the next query: if EVERY finding of the batch failed, the cause is almost certainly
+        # not the findings (2026-12-10: a missing module made each analysis fail and the loop re-analysed the same 143 rows ~4 times
+        # a second for 6 hours). Pause instead of spinning; the error is printed above for each row.
+        if pending_vulns and _batch_errors == len(pending_vulns):
+            print(f"⏸️ [Centinela-AI] every finding of the batch ({_batch_errors}) failed with an error; pausing 300s before retrying.")
+            time.sleep(300)
         if _quota_blocked:
             print(f"⏳ [Centinela-AI] {_quota_blocked} finding(s) left pending: every LLM tier is out of quota. Retrying in 120s.")
             time.sleep(120)

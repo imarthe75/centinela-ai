@@ -114,7 +114,8 @@ class AiSchemasAndCacheTest(unittest.TestCase):
         self.assertTrue(metrics["gold_dataset"]["small_sample"])
         matches = [m for m in metrics["provider_metrics_30d"] if m["prompt_version"] == "v-test-eval"]
         self.assertEqual(len(matches), 1)
-        self.assertEqual(matches[0]["total_calls"], 2)
+        # the schema_invalid row annotates the same (successful) call: one real provider call, counted once (2026-12-10)
+        self.assertEqual(matches[0]["total_calls"], 1)
         self.assertEqual(matches[0]["ok_calls"], 1)
         self.assertEqual(matches[0]["schema_invalid"], 1)
 

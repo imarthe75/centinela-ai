@@ -10,7 +10,8 @@ import contextlib
 import contextvars
 from typing import Iterator, Optional, Tuple
 
-PURPOSES = ("correlation", "verification", "mr_review", "incident_summary", "remediation_report", "agent_review", "investigation")
+PURPOSES = ("correlation", "verification", "mr_review", "incident_summary", "remediation_report", "agent_review", "investigation",
+            "evaluation")
 _CTX: contextvars.ContextVar = contextvars.ContextVar("ai_call_context", default=(None, None))
 _META_CTX: contextvars.ContextVar = contextvars.ContextVar(
     "ai_call_context_meta",

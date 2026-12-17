@@ -18,7 +18,12 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from starlette.requests import HTTPConnection
+try:
+    # FastAPI resolves this annotation at runtime (enforce_request_scope is a router dependency): it must be a real name in the backend.
+    from starlette.requests import HTTPConnection
+except ModuleNotFoundError:
+    # The orchestrator image (centinela-ai) has no starlette and never serves requests; it imports this module only for sql_filter().
+    HTTPConnection = Any
 
 logger = logging.getLogger("centinela.access_scope")
 

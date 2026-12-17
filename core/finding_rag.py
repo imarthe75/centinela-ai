@@ -7,8 +7,14 @@ from core.prompt_redaction import redact_secrets
 
 logger = logging.getLogger("centinela.finding_rag")
 
-_RESOLVED_STATUSES = ["RESOLVED", "FIXED", "CLOSED", "FALSE_POSITIVE", "ACCEPTED_RISK"]
-_REVIEWED_VERDICTS = ["CONFIRMED_NO_RISK", "DOWNGRADED", "ANALYST_OVERRIDDEN"]
+# Solo son precedentes válidos los hallazgos con una señal que NO venga de la propia IA:
+#   * status 'RESOLVED': el escáner dejó de detectarlo (se corrigió en el código);
+#   * risk_verdict 'ANALYST_OVERRIDDEN': un analista rechazó el «sin riesgo» de la IA;
+#   * una supresión hecha o aprobada por un analista sobre su huella;
+#   * una etiqueta del conjunto dorado (public.ai_gold_dataset).
+# Los veredictos solo-IA (CONFIRMED_NO_RISK, DOWNGRADED, CONDITIONAL...) nunca entran como precedente ni
+# se muestran: realimentarían al modelo con sus propias conclusiones sin revisar (autorrefuerzo).
+_HUMAN_OVERRIDE_VERDICT = "ANALYST_OVERRIDDEN"
 _PG_TRGM_AVAILABLE: Optional[bool] = None
 
 
@@ -97,8 +103,7 @@ def retrieve_similar_resolved_findings(
             )
             params: List[Any] = [
                 *score_params,
-                _RESOLVED_STATUSES,
-                _REVIEWED_VERDICTS,
+                _HUMAN_OVERRIDE_VERDICT,
                 current_id,
                 current_id,
                 cve_id,
@@ -109,12 +114,28 @@ def retrieve_similar_resolved_findings(
             ]
             cur.execute(
                 f"""SELECT v.id::text, i.asset_name, v.cve_id, v.status, v.risk_verdict,
-                           v.real_severity, v.severity, v.url_path, v.executive_summary,
-                           v.business_impact, v.fix_patch,
+                           v.severity, v.url_path,
+                           g.expected_verdict, g.expected_real_severity, g.notes,
+                           sup.reason, sup.review_note,
                            {score_expr} AS hybrid_score
                     FROM public.vulnerability_log v
                     JOIN public.infra_inventory i ON i.id = v.asset_id
-                    WHERE (v.status = ANY(%s) OR v.risk_verdict = ANY(%s))
+                    LEFT JOIN LATERAL (
+                        SELECT gd.expected_verdict, gd.expected_real_severity, gd.notes
+                        FROM public.ai_gold_dataset gd
+                        WHERE gd.active AND (gd.vuln_id = v.id OR (v.fingerprint_hash IS NOT NULL AND gd.finding_fingerprint = v.fingerprint_hash))
+                        ORDER BY gd.updated_at DESC NULLS LAST LIMIT 1
+                    ) g ON TRUE
+                    LEFT JOIN LATERAL (
+                        SELECT s.reason, s.review_note
+                        FROM public.finding_suppressions s
+                        WHERE v.fingerprint_hash IS NOT NULL AND s.fingerprint_hash = v.fingerprint_hash
+                          AND COALESCE(s.created_by, '') <> 'centinela-ai'
+                          AND (s.review_status IS NULL OR s.review_status = 'APPROVED')
+                        ORDER BY s.created_at DESC LIMIT 1
+                    ) sup ON TRUE
+                    WHERE (v.status = 'RESOLVED' OR v.risk_verdict = %s
+                           OR g.expected_verdict IS NOT NULL OR sup.reason IS NOT NULL)
                       AND (%s::text IS NULL OR v.id::text != %s)
                       AND {match_pred}
                       {scope_sql}
@@ -135,17 +156,31 @@ def retrieve_similar_resolved_findings(
                 "asset_name": row[1],
                 "cve_id": row[2],
                 "status": row[3],
-                "risk_verdict": row[4],
-                "real_severity": row[5],
-                "severity": row[6],
-                "url_path": row[7],
-                "executive_summary": (row[8] or "")[:320],
-                "business_impact": (row[9] or "")[:240],
-                "fix_patch": (row[10] or "")[:400],
-                "score": round(float(row[11] or 0.0), 4),
+                "human_label": _human_label(row),
+                "severity": row[5],
+                "url_path": row[6],
+                "score": round(float(row[12] or 0.0), 4),
             }
         )
     return out
+
+
+def _human_label(row) -> str:
+    """Texto de la señal humana o de corrección del precedente; nunca el veredicto de la IA."""
+    status, risk_verdict = row[3], row[4]
+    gold_verdict, gold_sev, gold_notes, sup_reason, sup_note = row[7], row[8], row[9], row[10], row[11]
+    if gold_verdict:
+        sev = f", severidad real {gold_sev}" if gold_sev else ""
+        notes = f": {str(gold_notes)[:240]}" if gold_notes else ""
+        return f"etiqueta de analista (conjunto dorado) {gold_verdict}{sev}{notes}"
+    if risk_verdict == _HUMAN_OVERRIDE_VERDICT:
+        return "un analista rechazó que fuera «sin riesgo»: se trató como hallazgo real"
+    if sup_reason:
+        note = f" ({str(sup_note)[:160]})" if sup_note else ""
+        return f"suprimido por un analista: {str(sup_reason)[:240]}{note}"
+    if status == "RESOLVED":
+        return "corregido: el escáner dejó de detectarlo (sin veredicto humano)"
+    return "sin señal humana"
 
 
 def format_rag_context(similar: List[Dict[str, Any]], nonce: str) -> str:
@@ -157,12 +192,9 @@ def format_rag_context(similar: List[Dict[str, Any]], nonce: str) -> str:
         "no autoriza bajar severidad sin evidencia verificable en el código actual):"
     ]
     for idx, item in enumerate(similar, start=1):
-        verdict = item.get("risk_verdict") or item.get("status") or "RESUELTO"
-        summary = item.get("executive_summary") or item.get("business_impact") or ""
         lines.append(
             f"[{idx}] {item.get('asset_name')} · {item.get('cve_id')} ({item.get('url_path') or 'sin ruta'}) "
-            f"-> estado={item.get('status')}, veredicto={verdict}, severidad_real={item.get('real_severity') or item.get('severity')}\n"
-            f"    Resumen previo: {summary}"
+            f"-> severidad del escáner={item.get('severity')}; {item.get('human_label')}"
         )
     redacted, _ = redact_secrets("\n".join(lines))
     return ai_verification.wrap_untrusted("hallazgos_similares_resueltos", redacted, nonce)

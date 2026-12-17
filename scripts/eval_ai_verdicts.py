@@ -126,17 +126,18 @@ def compute_eval_metrics(cur, prefix_filter="seed:proyecto-a_Hallazgos"):
         """SELECT tier,
                   COALESCE(model, ''),
                   COALESCE(prompt_version, 'legacy'),
-                  COUNT(*),
-                  COUNT(*) FILTER (WHERE ok),
+                  COUNT(*) FILTER (WHERE NOT COALESCE(cache_hit, FALSE) AND COALESCE(error_kind, '') <> 'schema_invalid'),
+                  COUNT(*) FILTER (WHERE ok AND NOT COALESCE(cache_hit, FALSE) AND COALESCE(error_kind, '') <> 'schema_invalid'),
                   COUNT(*) FILTER (WHERE cache_hit),
                   COUNT(*) FILTER (WHERE error_kind = 'schema_invalid'),
-                  ROUND(AVG(latency_ms)::numeric, 1)
+                  ROUND((AVG(latency_ms) FILTER (WHERE NOT COALESCE(cache_hit, FALSE) AND COALESCE(error_kind, '') <> 'schema_invalid'))::numeric, 1)
            FROM public.ai_provider_usage
            WHERE ts >= NOW() - INTERVAL '30 days'
            GROUP BY tier, COALESCE(model, ''), COALESCE(prompt_version, 'legacy')
            ORDER BY COUNT(*) DESC, tier ASC"""
     )
     by_provider = []
+    # total_calls / ok_calls / latency count only real calls to the provider; cache hits and schema_invalid annotations apart.
     for tier, model, pv, total_calls, ok_calls, cache_hits, schema_invalid, avg_ms in cur.fetchall():
         by_provider.append(
             {

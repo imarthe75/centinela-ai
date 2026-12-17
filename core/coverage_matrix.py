@@ -407,6 +407,11 @@ RULE_MAP: List[Tuple[re.Pattern, Dict[str, List[str]]]] = [(re.compile(p), m) fo
     (r"^LLM-DAST-PROMPT-INJECTION$", _m(llm10=["LLM01"], iso=["8.28"])),
     (r"^LLM-DAST-SYSTEM-PROMPT-LEAK$", _m(llm10=["LLM02"], iso=["5.34", "8.12"])),
     (r"^LLM-DAST-OUTPUT-XSS$", _m(llm10=["LLM05"], top10=["A03"], iso=["8.28"])),
+    # --- Móvil (OWASP MASVS v2.1)
+    (r"^MOBILE-INSECURE-TOKEN-STORAGE$", _m(top10=["A02", "A04"], asvs=["V8"], iso=["8.24", "8.12"])),
+    (r"^MOBILE-PUBLIC-ENV-SECRET$", _m(top10=["A02", "A05"], asvs=["V14", "V6"], iso=["8.12", "8.24"])),
+    (r"^MOBILE-CLEARTEXT-TRAFFIC$", _m(top10=["A02"], asvs=["V9"], iso=["8.24", "8.20"])),
+    (r"^MOBILE-ANDROID-BACKUP-ENABLED$", _m(top10=["A05"], asvs=["V8"], iso=["8.12"])),
     # --- calidad / proceso (CMMI) y código mantenible
     # NOTE: no `cmmi=` here on purpose. These code-hygiene rules are proxies, not the evidence the the organization manual asks for in
     # CAR (causal analysis) or PQA (human validation of AI output); CMMI coverage comes only from real evidence collectors
